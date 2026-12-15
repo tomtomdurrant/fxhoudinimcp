@@ -166,6 +166,10 @@ def busy_for() -> tuple[str, float] | None:
 # Registry of command name -> handler function
 _handler_registry: dict[str, Callable] = {}
 
+# These read files only. They can run on the hwebserver worker even while
+# a render holds the main thread.
+_HOM_FREE = frozenset({"help.search_help", "help.get_help_page"})
+
 
 def register_handler(command: str, handler: Callable) -> None:
     """Register a handler function for a command name.
@@ -225,7 +229,7 @@ def _argument_error(command: str, handler: Callable, exc: TypeError) -> str | No
 
 
 def dispatch(command: str, params: dict[str, Any]) -> dict[str, Any]:
-    """Execute a command on the main thread and return the result.
+    """Execute a command on the main thread if it needs HOM.
 
     This is called from hwebserver worker threads. It uses
     hdefereval.executeInMainThreadWithResult() to safely execute
@@ -250,12 +254,11 @@ def dispatch(command: str, params: dict[str, Any]) -> dict[str, Any]:
         }
 
     start_time = time.time()
+    hom_free = command in _HOM_FREE
 
-    def _execute():
-        global _running
-        _running = (command, time.monotonic())
+    def _call_handler(group):
         try:
-            with _undo_group(command):
+            with group:
                 result = handler(**params)
             return {"status": "success", "data": result}
         except TypeError as e:
@@ -280,16 +283,23 @@ def dispatch(command: str, params: dict[str, Any]) -> dict[str, Any]:
                 "status": "error",
                 "error": {
                     "code": type(e).__name__,
-                    "message": readable_message(e),
+                    "message": str(e) if hom_free else readable_message(e),
                     "traceback": traceback.format_exc(),
                 },
             }
+
+    def _execute():
+        global _running
+        _running = (command, time.monotonic())
+        try:
+            return _call_handler(_undo_group(command))
         finally:
             _running = None
 
-    timeout = command_timeout(command)
     try:
-        if HAS_HDEFEREVAL and (seconds := dialogs.open_for()) is not None:
+        if hom_free:
+            result = _call_handler(contextlib.nullcontext())
+        elif HAS_HDEFEREVAL and (seconds := dialogs.open_for()) is not None:
             # Queued behind the window it would run whenever someone closes
             # it, long after this reply.
             result = {
@@ -311,6 +321,7 @@ def dispatch(command: str, params: dict[str, Any]) -> dict[str, Any]:
             }
         elif HAS_HDEFEREVAL:
             # Run hdefereval call in a worker thread so we can enforce a timeout
+            timeout = command_timeout(command)
             container: dict[str, Any] = {}
 
             def _run():

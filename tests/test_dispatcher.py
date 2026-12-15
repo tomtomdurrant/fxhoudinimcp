@@ -282,6 +282,40 @@ class TestBusySession:
         register_handler("any.cmd", lambda: {"ok": True})
         assert dispatch("any.cmd", {})["data"] == {"ok": True}
 
+    def test_help_works_during_a_render(self, gui, monkeypatch, tmp_path):
+        from fxhoudinimcp_server.handlers import help_handlers
+
+        monkeypatch.setenv("HFS", str(tmp_path))
+        page = tmp_path / "houdini" / "help" / "nodes" / "sop" / "box.txt"
+        page.parent.mkdir(parents=True)
+        page.write_text("= Box =\nCreates a box.", encoding="utf-8")
+        monkeypatch.setattr(help_handlers, "_CACHE", {})
+        register_handler("help.search_help", help_handlers.search_help)
+        register_handler("help.get_help_page", help_handlers.get_help_page)
+        running = ("rendering.start_render", _disp.time.monotonic() - 60)
+        monkeypatch.setattr(_disp, "_running", running)
+        group = MagicMock()
+        monkeypatch.setattr(sys.modules["hou"].undos, "group", group)
+
+        hits = dispatch("help.search_help", {"query": "box"})["data"]
+        path = hits["results"][0]["path"]
+        assert path == "nodes/sop/box"
+        assert dispatch("help.get_help_page", {"path": path})["data"]["title"] == "Box"
+        assert _disp.busy_for()[0] == "rendering.start_render"
+        gui.executeInMainThreadWithResult.assert_not_called()
+        group.assert_not_called()
+
+    def test_missing_help_is_reported_even_with_a_dialog_open(self, gui, monkeypatch, tmp_path):
+        from fxhoudinimcp_server.handlers.help_handlers import search_help
+
+        monkeypatch.setenv("HFS", str(tmp_path))
+        monkeypatch.setattr(_disp.dialogs, "open_for", lambda: 3)
+        register_handler("help.search_help", search_help)
+        result = dispatch("help.search_help", {"query": "box"})
+        assert result["status"] == "error"
+        assert "no local help" in result["error"]["message"]
+        gui.executeInMainThreadWithResult.assert_not_called()
+
 
 class TestUndoGroup:
     """One dispatched command is one undo step."""

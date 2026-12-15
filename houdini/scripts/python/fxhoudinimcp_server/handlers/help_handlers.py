@@ -16,9 +16,6 @@ import zipfile
 from difflib import get_close_matches
 from typing import Any
 
-# Third-party
-import hou
-
 # Internal
 from fxhoudinimcp_server.dispatcher import register_handler
 
@@ -48,9 +45,10 @@ _CACHE: dict[str, dict[str, tuple[str, str]]] = {}
 
 def _help_dir() -> str:
     """Help root of the running Houdini (separate function for tests)."""
-    # hou.text.expandString, not hou.expandString: the latter is deprecated and
-    # emits a DeprecationWarning on every call. Present since well before 20.5.
-    return os.path.join(hou.text.expandString("$HFS"), "houdini", "help")
+    hfs = os.environ.get("HFS")
+    if not hfs:
+        raise RuntimeError("HFS is not set. Cannot locate Houdini's local help.")
+    return os.path.join(hfs, "houdini", "help")
 
 
 def _available_scopes() -> list[str]:
@@ -77,7 +75,7 @@ def _available_scopes() -> list[str]:
 def _require_help() -> list[str]:
     scopes = _available_scopes()
     if not scopes:
-        raise hou.OperationFailed(
+        raise RuntimeError(
             "This Houdini build ships no local help "
             f"({_help_dir()} contains no help archives). Use "
             "get_node_card for live node introspection, or consult "
