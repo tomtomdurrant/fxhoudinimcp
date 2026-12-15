@@ -207,11 +207,11 @@ def test_workflow_guide_text_prefers_a_subject_file_over_a_sim_alias():
         ("karma", "render"),
         ("aov", "render"),
         ("aovs", "render"),
-        ("lookdev", "render"),
+        ("lookdev", "shade"),
         ("uv", "model"),
         ("uvs", "model"),
-        ("import", "model"),
-        ("fbx", "model"),
+        ("import", "io"),
+        ("fbx", "io"),
     ],
 )
 async def test_workflow_guide_aliases_serve_the_same_guide(mock_ctx, alias, topic):

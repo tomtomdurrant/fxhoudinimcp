@@ -24,6 +24,7 @@ but something you needed did not.
 - Decide what must survive before choosing: attributes, groups, packed primitives, materials, hierarchy, animation. Then pick the format that carries it.
 - Check the result rather than the exporter's success. get_geometry_info after a round trip, comparing counts and attribute names, is the only real verification.
 - `io/op_syntax` lets a file path refer to an operator, which is how you avoid writing an intermediate file at all. Worth knowing before building an export-then-import step.
+- To clean up an imported mesh (units, grounding, normals, USD paths), read get_workflow_guide("model").
 - If a needed format is missing, `io/formats/create_external_format` is the documented path rather than a Python shim.
 
 ## Order of work

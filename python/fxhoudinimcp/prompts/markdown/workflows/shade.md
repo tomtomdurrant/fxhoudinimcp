@@ -5,7 +5,9 @@ Goal: {description}
 Read `solaris/materialx` with get_help_page for the shader network.
 `nodes/lop/materiallibrary` covers how that network becomes a USD material.
 `nodes/lop/assignmaterial` covers which prims use it. For an existing Mantra
-scene, see `shade/build` and `shade/basics`. Mantra gets critical fixes only.
+scene, see `shade/build` and `shade/basics`; `shade/layering`, `shade/normalmaps` and
+`shade/stylesheets` cover the rest of the Mantra shading manual. Mantra gets
+critical fixes only.
 Use Karma for new work (`solaris/karma`).
 
 ## Which material the mesh actually uses
@@ -40,17 +42,17 @@ mean determines **Signature** on MtlX Image (`solaris/materialx`).
 
 - **Base colour.** Choose **Color**. Connect the image to `base_color` on MtlX Standard Surface.
 - **Normal map.** Choose **Vector3** so the reader skips colour space conversion. Connect the image to MtlX Normalmap. Connect that result to `normal` on MtlX Standard Surface. With **Color**, a colour transform can change the direction the map encodes.
-- **UDIMs.** Put the `<UDIM>` token where the tile number goes, for example `paint.<UDIM>.exr`. A literal `paint.1001.exr` names just the first tile (`nodes/sop/uvlayout`).
+- **UDIMs.** Put the `<UDIM>` token where the tile number goes, for example `paint.<UDIM>.exr`. A literal `paint.1001.exr` names just the first tile (`solaris/materialx`, `nodes/sop/uvlayout`).
 
 ## What SOP Import brings into USD
 
 - **Texture coordinates.** For Karma, leave **Translate UV Attribute to ST** off on SOP Import. Use get_usd_attribute to check which UV primvar the mesh actually carries (`solaris/sop_import`, `nodes/lop/sopimport`).
-- **SOP colour.** SOP Import writes `Cd` as `primvars:displayColor`. On MtlX Geometry Property Value, set **Geomprop** to `displayColor`. Set **Signature** to **Color**. Connect the output to `base_color` (`solaris/materialx`, `solaris/support/aovs`).
+- **SOP colour.** SOP Import writes `Cd` as `primvars:displayColor`. MtlX Geometry Color reads that primvar. Connect its output to `base_color` (`solaris/sop_import`, `solaris/materialx`).
 - **Material binding.** If the assignment comes from SOPs, use the string attribute `usdmaterialpath`. SOP Import can bind the material at that USD path (`nodes/lop/sopimport`).
 
 ## Order of work
 
-1. Check the render engine with get_render_settings. **Karma XPU** supports MaterialX, USD Preview Surface and Karma VOPs. It may approximate Principled Shader or fail to render it (`solaris/karma_xpu`).
+1. Check the engine: get_render_settings on the USD Render ROP if one exists, otherwise get_parameters on the Karma Render Settings LOP. **Karma XPU** supports MaterialX, USD Preview Surface and Karma VOPs. It may approximate Principled Shader or fail to render it (`solaris/karma_xpu`).
 2. Check the target prim paths with list_usd_prims. Create the surface in Material Library. Bind it downstream with Assign Material.
 3. Check the binding on the actual mesh with get_usd_bound_material. Use set_viewport_renderer with the production engine. Check the lit surface with capture_screenshot. CPU and XPU can give different results (`solaris/kug/rendering`).
 4. Connect the maps with the signatures above. If the surface shades incorrectly with the normal map, check **Signature** before you edit the lights (`solaris/materialx`).
