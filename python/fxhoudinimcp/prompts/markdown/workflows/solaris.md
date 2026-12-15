@@ -63,9 +63,9 @@ hand-typed paths to be what breaks after a rename.
 ## Materials (they live in USD containers, never /mat)
 
 - Create a materiallibrary LOP in /stage. That is the USD-native container. Do NOT build LOP materials in /mat.
-- Inside it: karmamaterialbuilder for Karma, mtlxstandard_surface for MaterialX, usdpreviewsurface when the asset must survive leaving Houdini.
+- For Karma, build a MaterialX surface with mtlxstandard_surface inside a Karma Material Builder (`nodes/lop/materiallibrary`, `solaris/materialx`). Use usdpreviewsurface when the asset must survive leaving Houdini.
 - Bind with assignmaterial downstream, targeting a pattern or collection rather than one prim at a time.
-- For Karma reading SOP Cd, set basecolor_usePointColor=1 on a principledshader; it picks up the displayColor primvar.
+- SOP Import turns `Cd` into `primvars:displayColor` (`solaris/sop_import`). On MtlX Geometry Property Value, set **Geomprop** to `displayColor`. Set **Signature** to **Color**. Connect the result to `base_color` on MtlX Standard Surface (`solaris/materialx`, `solaris/support/aovs`). Karma XPU may approximate Principled Shader or fail to render it (`solaris/karma_xpu`).
 
 ## Lighting
 
