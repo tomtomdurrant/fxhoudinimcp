@@ -170,6 +170,10 @@ _handler_registry: dict[str, Callable] = {}
 # a render holds the main thread.
 _HOM_FREE = frozenset({"help.search_help", "help.get_help_page"})
 
+# These stop a long operation, so they keep queuing behind it rather than
+# being refused as busy.
+_QUEUE_WHEN_BUSY = frozenset({"tops.cancel_top_cook", "tops.pause_top_cook"})
+
 
 def register_handler(command: str, handler: Callable) -> None:
     """Register a handler function for a command name.
@@ -288,8 +292,11 @@ def dispatch(command: str, params: dict[str, Any]) -> dict[str, Any]:
                 },
             }
 
+    started = threading.Event()
+
     def _execute():
         global _running
+        started.set()
         _running = (command, time.monotonic())
         try:
             return _call_handler(_undo_group(command))
@@ -306,7 +313,12 @@ def dispatch(command: str, params: dict[str, Any]) -> dict[str, Any]:
                 "status": "error",
                 "error": {"code": "HOUDINI_DIALOG", "message": dialogs.message(seconds)},
             }
-        elif HAS_HDEFEREVAL and (busy := busy_for()) and busy[1] > busy_grace_seconds():
+        elif (
+            HAS_HDEFEREVAL
+            and command not in _QUEUE_WHEN_BUSY
+            and (busy := busy_for())
+            and busy[1] > busy_grace_seconds()
+        ):
             running, seconds = busy
             result = {
                 "status": "error",
@@ -314,8 +326,7 @@ def dispatch(command: str, params: dict[str, Any]) -> dict[str, Any]:
                     "code": "SESSION_BUSY",
                     "message": (
                         f"Houdini has been running '{running}' for {seconds:.1f} seconds. "
-                        f"Command '{command}' was not queued. Retry when Houdini finishes "
-                        "or use start_houdini for a separate session."
+                        f"Command '{command}' was not queued. Retry when Houdini finishes."
                     ),
                 },
             }
@@ -356,6 +367,15 @@ def dispatch(command: str, params: dict[str, Any]) -> dict[str, Any]:
                         ),
                     },
                 }
+                if not started.is_set():
+                    # Never reached the main thread: it is still queued and
+                    # will run when the command ahead of it finishes.
+                    ahead = busy_for()
+                    result["error"]["message"] = (
+                        f"Command '{command}' waited {timeout:g} seconds without starting"
+                        + (f", queued behind '{ahead[0]}'" if ahead else "")
+                        + f". It will still run when Houdini is free. Do not resend it. {hint}"
+                    )
                 if (seconds := dialogs.open_for()) is not None:
                     # Not working: waiting for a click. The command is queued
                     # behind the window, or opened it itself, and goes on

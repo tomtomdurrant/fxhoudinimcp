@@ -18,7 +18,20 @@ from fxhoudinimcp.server import _get_bridge, mcp
 
 ###### code.execute_python
 
-_NODE_EDITS = frozenset({"createNode", "setInput", "setFirstInput", "setNextInput", "setParms"})
+_NODE_EDITS = frozenset(
+    {
+        "createNode",
+        "createInputNode",
+        "createOutputNode",
+        "setInput",
+        "setFirstInput",
+        "setNextInput",
+        "setNamedInput",
+        "insertInput",
+        "setParms",
+        "setParmExpressions",
+    }
+)
 
 
 def _scene_edits(code: str) -> set[str]:
