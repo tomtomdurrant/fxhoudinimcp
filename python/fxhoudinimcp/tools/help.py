@@ -96,8 +96,9 @@ async def get_workflow_guide(ctx: Context, topic: str, description: str = "") ->
     Args:
         topic: Help scope name or common alias: pyro, fluid (flip, water,
             whitewater), vellum (cloth), destruction (rbd), mpm (sand, snow),
-            ocean, solaris, tops, model, copy, render, shade, character,
-            crowds, heightfields, copernicus, assets, troubleshooting, dyno.
+            ocean, solaris, tops, model (uv, uvs, import, fbx), copy,
+            render (karma, aov, aovs, lookdev), shade, character, crowds,
+            heightfields, copernicus, assets, troubleshooting, dyno.
         description: What you are trying to build, for the guide's framing.
     """
     # Internal

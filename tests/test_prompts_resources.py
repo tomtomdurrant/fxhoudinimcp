@@ -200,6 +200,28 @@ def test_workflow_guide_text_prefers_a_subject_file_over_a_sim_alias():
     assert "FLIP inside an ocean" in workflow_guide_text("water")
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("alias", "topic"),
+    [
+        ("karma", "render"),
+        ("aov", "render"),
+        ("aovs", "render"),
+        ("lookdev", "render"),
+        ("uv", "model"),
+        ("uvs", "model"),
+        ("import", "model"),
+        ("fbx", "model"),
+    ],
+)
+async def test_workflow_guide_aliases_serve_the_same_guide(mock_ctx, alias, topic):
+    from fxhoudinimcp.tools.help import get_workflow_guide
+
+    expected = await get_workflow_guide(mock_ctx, topic, "A wooden crate")
+    result = await get_workflow_guide(mock_ctx, alias, "A wooden crate")
+    assert result == {"topic": alias, "guide": expected["guide"]}
+
+
 class TestInstructionSize:
     # Claude Code showed 2,047 characters of a 31,903-character instruction
     # string and cut the rest: rules 3 to 8 never reached the agent. The
