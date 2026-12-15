@@ -41,6 +41,18 @@ _SIM_ALIASES = {
     "snow": "mpm",
 }
 
+_GUIDE_ALIASES = {
+    **_SIM_ALIASES,
+    "karma": "render",
+    "aov": "render",
+    "aovs": "render",
+    "lookdev": "render",
+    "uv": "model",
+    "uvs": "model",
+    "import": "model",
+    "fbx": "model",
+}
+
 
 @mcp.prompt()
 def procedural_modeling_workflow(
@@ -172,18 +184,16 @@ _PLACEHOLDER_DEFAULTS = {"output_context": "/obj", "context": "Sop"}
 def workflow_guide_text(topic: str, description: str = "") -> str:
     """The guide for `topic`, shared by the prompt and the tool.
 
-    Sim aliases ("flip", "rbd", "smoke") resolve to the corpus that documents
-    them, exactly as simulation_setup does, so one lookup serves both.
+    A subject with its own guide takes precedence over an alias. For example,
+    "ocean" has a guide here but maps to "fluid" in simulation_setup.
     """
     key = topic.strip().lower().replace("/", "")
     if key == "discipline":
         # The full working rules. The server instructions are a summary of
         # them, because the client shows a server about 2 KB of instructions.
         return load_markdown("instructions/discipline.md")
-    # A subject with its own file wins over the sim alias table: "ocean" is
-    # both a guide and an alias for fluid, and the guide is what was asked for.
     if not markdown_exists(f"workflows/{key}.md"):
-        key = _SIM_ALIASES.get(key, key)
+        key = _GUIDE_ALIASES.get(key, key)
     candidate = f"workflows/{key}.md"
     if not markdown_exists(candidate):
         available = sorted(path.stem for path in (_MD_DIR / "workflows").glob("*.md"))

@@ -1,45 +1,56 @@
-You are setting up rendering in Houdini.
+You are rendering a USD scene with Karma in Houdini's Solaris (LOPs).
 
 Goal: {description}
 
-`render/tips` is SideFX's production workflow page, with sections on models, look
-development, scene assembly, effects, lighting and rendering. `render/quality`,
-`render/sampling`, `render/understanding`, `render/volumes`,
-`render/renderingmanypolys` and `render/cameras` cover specifics. Read with
-get_help_page.
+Use Karma for new work (`solaris/karma`). If the scene already uses Mantra,
+`render/tips` covers that workflow. SideFX limits Mantra development to critical
+bug fixes.
 
-**Scope warning worth stating up front:** this corpus is Mantra-centred (`ifd`,
-`soho`, `renderman`). If the shot renders in **Karma**, the authority is
-`solaris/` and the karmarendersettings LOP, not these pages. Check which renderer
-the scene actually uses with get_render_settings before following a page here.
+Read `nodes/lop/karmarendersettings` for what goes into the image and
+`nodes/out/usdrender` for how it gets to disk. Use get_help_page for both.
+Houdini 22 deprecates the all-in-one Karma LOP (`nodes/lop/karma`).
 
-## How the efficient workflow changed, and why it matters
+## Which node does what
 
-Before Houdini 13 the efficient approach was proxy geometry in the viewport,
-swapped at render time by a delayed load procedural or point instancing. Houdini
-13 added **packed primitives** and deep **Alembic** integration, and those let you
-work with very large geometry directly rather than proxying it.
+- **Camera LOP.** Frame the shot here. The camera does not set the output resolution (`solaris/kug/cameras`).
+- **Karma Render Settings LOP.** The node type is karmarendersettings (21.0+). It writes a USD `RenderSettings` prim. Choose the camera here. Set the resolution, render engine, output path and AOVs here too (`nodes/lop/karmarendersettings`).
+- **USD Render ROP.** The usdrender node in /out selects the render delegate and launches `husk`. Point **Render Settings** at the prim the LOP wrote. **Override Output Image** on the ROP takes precedence over the path on that prim (`nodes/out/usdrender`, `news/20_5/karma`).
 
-The pipeline consequence, which is the actual point of `render/tips`: **sharing
-Alembic geometry lets several departments work in parallel** on the same asset
-instead of serialising behind one another. Reach for packed primitives and Alembic
-before building a proxy-and-swap rig, because the swap rig is solving a problem
-that mostly went away.
+## Pick the engine before lookdev
 
-## Judgement
+Karma CPU and Karma XPU **do not guarantee pixel-compatible results**.
+Choose one for the production (`solaris/kug/rendering`). A look you approved
+on CPU can change when you switch to XPU for the final frames.
 
-- Sampling and quality are separate knobs from resolution, and raising resolution to fix noise is the classic waste. `render/sampling` and `render/quality` before touching either.
-- Volumes render differently from surfaces and have their own page. Do not tune a volume render with surface intuitions.
-- Points and particles in large numbers have a dedicated section in `render/tips`; the naive approach does not scale.
-- Deep output, cryptomatte and LPE exist so comp can fix things without a re-render. Setting them up before the first hero render is cheaper than after.
-- Render to disk only when asked. For look iteration, set_viewport_renderer plus capture_screenshot is the loop.
+Check these XPU limits before you build the scene (`solaris/karma_xpu`).
+
+- **Shaders.** Use MaterialX, USD Preview Surface or Karma VOPs. XPU can only approximate Principled Shader and may fail to render it. XPU does not support VEX shaders or custom lens shaders (`solaris/kug/cameras`).
+- **Lights.** A dome light takes a lat-long map only. XPU does not support Falloff Start or Falloff Gamma.
+- **Volumes.** Use Karma Volume, XPU Pyro Preview or Karma Whitewater.
+- **Devices.** XPU uses Embree on the CPU and OptiX on NVIDIA GPUs. OptiX needs driver version 570 or later. On Apple Silicon, XPU uses the CPU only.
+
+For a noisy XPU render, raise **Path Traced Samples** first
+(`solaris/kug/noise_xpu`).
+
+## Which AOVs reach the EXR
+
+Use a multi-channel EXR for the beauty and the extra image planes.
+On Karma Render Settings, **Image Output > AOVs** has the standard passes,
+including diffuse, glossy reflection, volume, UV and normal
+(`nodes/lop/karmarendersettings`, `solaris/support/aovs`).
+
+- **Depth in the viewport but missing on disk.** The ROP omits depth by default. Enable **Utility > Depth (Camera Space)** on that AOVs tab (`nodes/lop/karmarendersettings`).
+- **A primvar.** Under **Extra Render Vars**, choose **Primvar**. Use the name on the USD prim, for example `st` for texture coordinates if the mesh has `primvars:st`. SOP `Cd` becomes `displayColor` (`solaris/support/aovs`). Check the stage with get_usd_attribute before assuming `uv` became `st` (`solaris/sop_import`).
+- **Cryptomatte.** In **Extra Render Vars**, choose **Cryptomatte Object Name** or **Cryptomatte Material Name**. Object IDs use full prim paths. For IDs from a string primvar, use constant or uniform interpolation. Both engines support Cryptomatte (`solaris/support/cryptomatte`).
+- **One pass per light.** Give each light a distinct LPE tag. Enable **Split per LPE Tag** on the AOV (`solaris/support/aovs`, `solaris/support/lpe`).
 
 ## Order of work
 
-1. get_render_settings and get_scene_info to establish what renderer and what settings exist. Do not assume Mantra or Karma.
-2. Cameras and framing before light, light before material, material before sampling. Each of those invalidates judgements about the next.
-3. Preview in the viewport, not on disk.
-4. Sampling and quality last, once the image is right and only the noise is wrong.
-5. start_render with a written frame range and output path, and get_render_progress rather than guessing at completion.
+1. Check the scene with get_scene_info. If a ROP exists, check it with get_render_settings. Frame the shot. Light it before judging the materials (`solaris/kug/lights`).
+2. Use set_viewport_renderer with the chosen engine. Check the result with capture_screenshot. Render to disk only when asked.
+3. Set the frame range explicitly. In Houdini 22, `husk` renders the **whole USD frame range** by default. For frame 1001 alone, pass `-f 1001 -n 1` to `husk` (`news/22/karma`).
+4. Give each frame its own path, for example `$HIP/render/shot.$F4.exr`. With **Render All Frames with a Single Process**, pass the frame token to `husk` unexpanded (`nodes/out/usdrender`).
+5. **Render to Disk blocks Houdini.** Wait for start_render to return. If the user needs the session during the render, use background rendering. Check background jobs with get_render_progress (`nodes/out/usdrender`).
+6. Check the reported errors and the files at the resolved path. Open the EXR. Check its resolution and channels against the requested output, especially depth (`solaris/support/aovs`).
 
 {network_housekeeping}
