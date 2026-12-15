@@ -56,6 +56,28 @@ The consequences worth internalising:
 Choose deliberately: copytopoints when downstream nodes or a sim must see the
 copies, instancing when only the renderer needs them.
 
+## UVs
+
+Put `uv` on **vertices**. Two faces can then share a point but use different
+UVs at a seam (`nodes/sop/uvproject`).
+
+1. Cut seams by hand or use the edge group from UV Auto Seam (`nodes/sop/uvautoseam`).
+2. Give those seams to **UV Flatten**. Without seams it just projects (`nodes/sop/uvflatten`).
+3. Pack the islands with **UV Layout**. It measures **Island Padding** in **Search Resolution** pixels. Keep that resolution at or below the texture resolution. For UDIMs, choose **UDIM Tiles** under **Pack into**. Start at 1001 (`nodes/sop/uvlayout`).
+
+Use UV Project for a direct projection (`nodes/sop/uvproject`). If the shape
+is too complex for projection, start with UV Unwrap (`nodes/sop/uvunwrap`).
+Labs Auto UV requires SideFX Labs (`labs/index`).
+
+## Importing models
+
+1. For FBX, enable **Convert Units**. The defaults convert centimetres to metres. Enable **Convert to Y-up Coordinate System** (`ref/windows/import_fbx`).
+2. To ground the model, set **Justify Y** to **Min** on Match Size. Use a target minimum of Y = 0 (`nodes/sop/matchsize`).
+3. Use Clean to remove unused points and degenerate primitives (`nodes/sop/clean`). Snapping only moves points. To weld them, enable **Fuse Snapped Points** on Fuse (`nodes/sop/fuse`).
+4. Run PolyDoctor in **Mark** mode first. Inspect the marked geometry before you choose **Repair** (`nodes/sop/polydoctor`).
+5. On Normal, choose **Vertices** under **Add Normals to**. Set **Cusp Angle** for hard edges (`nodes/sop/normal`).
+6. Before SOP Import, set the primitive string attribute `path` or `name`. Give every face of one USD mesh the same value (`nodes/lop/sopimport`).
+
 ## Core SOP vocabulary (type names, spelled as create_node takes them)
 
 <!-- BEGIN GENERATED: sop vocabulary -->
