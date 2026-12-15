@@ -71,8 +71,8 @@ Labs Auto UV requires SideFX Labs (`labs/index`).
 
 ## Importing models
 
-1. For FBX, enable **Convert Units**. The defaults convert centimetres to metres. Enable **Convert to Y-up Coordinate System** (`ref/windows/import_fbx`).
-2. To ground the model, set **Justify Y** to **Min** on Match Size. Use a target minimum of Y = 0 (`nodes/sop/matchsize`).
+1. FBX is usually in centimetres and Houdini works in metres (`ref/windows/import_fbx`). import_file reads it through a File SOP, which does not convert units. Check the size with get_bounding_box, and if the model is 100x too large, scale it by 0.01 with a Transform SOP.
+2. To ground the model, set **Justify Y** to **Min** on Match Size. Check with get_bounding_box that the minimum Y is 0 (`nodes/sop/matchsize`).
 3. Use Clean to remove unused points and degenerate primitives (`nodes/sop/clean`). Snapping only moves points. To weld them, enable **Fuse Snapped Points** on Fuse (`nodes/sop/fuse`).
 4. Run PolyDoctor in **Mark** mode first. Inspect the marked geometry before you choose **Repair** (`nodes/sop/polydoctor`).
 5. On Normal, choose **Vertices** under **Add Normals to**. Set **Cusp Angle** for hard edges (`nodes/sop/normal`).

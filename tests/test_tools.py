@@ -189,6 +189,11 @@ class TestCodeTools:
             ("box.setParms({'tx': 1})", "setParms"),
             ("box.parm('tx').set(1)", "parm(...).set"),
             ("box.parmTuple('t').set((1, 2, 3))", "parmTuple(...).set"),
+            ("box.createOutputNode('xform')", "createOutputNode"),
+            ("box.createInputNode(0, 'grid')", "createInputNode"),
+            ("merge.setNamedInput('a', source, 0)", "setNamedInput"),
+            ("merge.insertInput(0, source)", "insertInput"),
+            ("box.setParmExpressions({'tx': '$F'})", "setParmExpressions"),
         ],
     )
     async def test_execute_python_refuses_scene_edits(self, mock_ctx, mock_bridge, code, call):

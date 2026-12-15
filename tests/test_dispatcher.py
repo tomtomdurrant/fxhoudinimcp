@@ -5,6 +5,7 @@ from __future__ import annotations
 # Built-in
 import os
 import sys
+import threading
 from unittest.mock import MagicMock
 
 # Third-party
@@ -250,7 +251,7 @@ class TestBusySession:
         assert result["error"]["code"] == "SESSION_BUSY"
         message = result["error"]["message"]
         assert "rendering.start_render" in message and "6" in message
-        assert "not queued" in message and "start_houdini" in message
+        assert "not queued" in message and "start_houdini" not in message
         gui.executeInMainThreadWithResult.assert_called_once()
         assert _disp.busy_for() is None
 
@@ -276,6 +277,25 @@ class TestBusySession:
         register_handler("any.cmd", lambda: {"ok": True})
         assert dispatch("any.cmd", {})["data"] == {"ok": True}
         gui.executeInMainThreadWithResult.assert_called_once()
+
+    def test_cancelling_a_top_cook_still_queues(self, gui, monkeypatch):
+        monkeypatch.setattr(_disp, "busy_for", lambda: ("tops.cook_top_node", 60))
+        register_handler("tops.cancel_top_cook", lambda: {"cancelled": True})
+        assert dispatch("tops.cancel_top_cook", {})["data"] == {"cancelled": True}
+
+    def test_a_queued_command_that_times_out_says_it_will_still_run(self, monkeypatch):
+        monkeypatch.setattr(_disp, "HAS_HDEFEREVAL", True)
+        never = MagicMock()
+        never.executeInMainThreadWithResult.side_effect = lambda fn: threading.Event().wait(0.5)
+        monkeypatch.setattr(_disp, "hdefereval", never)
+        monkeypatch.setenv("FXHOUDINIMCP_TIMEOUT", "0.05")
+        monkeypatch.setattr(_disp, "busy_for", lambda: ("graph.cook_frame_range", 1.0))
+        register_handler("nodes.create_node", lambda: {})
+        result = dispatch("nodes.create_node", {})
+        assert result["error"]["code"] == "TIMEOUT"
+        message = result["error"]["message"]
+        assert "without starting" in message and "graph.cook_frame_range" in message
+        assert "Do not resend" in message
 
     def test_hython_does_not_refuse_a_command(self, monkeypatch):
         monkeypatch.setattr(_disp, "busy_for", lambda: ("cache.write_cache", 60))

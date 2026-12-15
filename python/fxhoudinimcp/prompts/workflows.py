@@ -46,11 +46,11 @@ _GUIDE_ALIASES = {
     "karma": "render",
     "aov": "render",
     "aovs": "render",
-    "lookdev": "render",
+    "lookdev": "shade",
     "uv": "model",
     "uvs": "model",
-    "import": "model",
-    "fbx": "model",
+    "import": "io",
+    "fbx": "io",
 }
 
 
