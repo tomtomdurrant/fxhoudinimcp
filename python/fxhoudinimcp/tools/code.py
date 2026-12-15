@@ -7,6 +7,7 @@ expressions, and reading Houdini environment variables.
 from __future__ import annotations
 
 # Built-in
+import ast
 from typing import Any
 
 # Third-party
@@ -17,6 +18,36 @@ from fxhoudinimcp.server import _get_bridge, mcp
 
 ###### code.execute_python
 
+_NODE_EDITS = frozenset({"createNode", "setInput", "setFirstInput", "setNextInput", "setParms"})
+
+
+def _scene_edits(code: str) -> set[str]:
+    """Direct calls that create or wire nodes or set parameters."""
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        # Houdini reports the syntax error in its own Python version.
+        return set()
+
+    edits = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        if isinstance(func, ast.Name) and func.id in _NODE_EDITS:
+            edits.add(func.id)
+        elif isinstance(func, ast.Attribute) and func.attr in _NODE_EDITS:
+            edits.add(func.attr)
+        elif (
+            isinstance(func, ast.Attribute)
+            and func.attr == "set"
+            and isinstance(func.value, ast.Call)
+            and isinstance(func.value.func, ast.Attribute)
+            and func.value.func.attr in {"parm", "parmTuple"}
+        ):
+            edits.add(f"{func.value.func.attr}(...).set")
+    return edits
+
 
 @mcp.tool()
 async def execute_python(
@@ -24,6 +55,8 @@ async def execute_python(
     code: str,
     justification: str,
     return_expression: str | None = None,
+    *,
+    allow_scene_edits: bool = False,
 ) -> dict:
     """Execute arbitrary Python code inside Houdini. LAST RESORT only.
 
@@ -44,7 +77,19 @@ async def execute_python(
         justification: Which dedicated tools you considered and why none
             covers this operation.
         return_expression: Python expression to evaluate after execution.
+        allow_scene_edits: Set True to override the check for node creation,
+            wiring and parameter edits in code and return_expression.
     """
+    if not allow_scene_edits:
+        edits = _scene_edits(code)
+        if return_expression:
+            edits.update(_scene_edits(return_expression))
+        if edits:
+            raise ValueError(
+                f"execute_python refused scene edits ({', '.join(sorted(edits))}). "
+                "Use build_network, create_node, set_parameters or connect_nodes_batch. "
+                "If none covers the edit, set allow_scene_edits=True."
+            )
     bridge = _get_bridge(ctx)
     payload: dict[str, Any] = {"code": code}
     if return_expression is not None:

@@ -178,6 +178,64 @@ class TestNodeTools:
 
 class TestCodeTools:
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("code", "call"),
+        [
+            ("geo.createNode('box')", "createNode"),
+            ("createNode('box')", "createNode"),
+            ("box.setInput(0, source)", "setInput"),
+            ("box.setFirstInput(source)", "setFirstInput"),
+            ("merge.setNextInput(source)", "setNextInput"),
+            ("box.setParms({'tx': 1})", "setParms"),
+            ("box.parm('tx').set(1)", "parm(...).set"),
+            ("box.parmTuple('t').set((1, 2, 3))", "parmTuple(...).set"),
+        ],
+    )
+    async def test_execute_python_refuses_scene_edits(self, mock_ctx, mock_bridge, code, call):
+        with pytest.raises(ValueError) as exc:
+            await execute_python(mock_ctx, code=code, justification="edit a node")
+        message = str(exc.value)
+        assert call in message
+        for tool in ("build_network", "create_node", "set_parameters", "connect_nodes_batch"):
+            assert tool in message
+        mock_bridge.execute.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_execute_python_names_each_edit(self, mock_ctx, mock_bridge):
+        with pytest.raises(ValueError) as exc:
+            await execute_python(
+                mock_ctx,
+                code="for n in nodes:\n    n.setParms({'tx': 1})",
+                justification="build boxes",
+                return_expression="geo.createNode('box')",
+            )
+        assert "createNode" in str(exc.value) and "setParms" in str(exc.value)
+        mock_bridge.execute.assert_not_called()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "code",
+        [
+            "event.set()\nprint(box.parm('tx').eval(), 'geo.createNode()')  # box.setInput()",
+            "geo.createNode(",
+        ],
+    )
+    async def test_execute_python_leaves_other_code_to_houdini(self, mock_ctx, mock_bridge, code):
+        await execute_python(mock_ctx, code=code, justification="inspect the session")
+        mock_bridge.execute.assert_called_once_with("code.execute_python", {"code": code})
+
+    @pytest.mark.asyncio
+    async def test_execute_python_allows_an_explicit_override(self, mock_ctx, mock_bridge):
+        code = "geo.createNode('box')"
+        await execute_python(
+            mock_ctx,
+            code=code,
+            justification="test a node creation callback",
+            allow_scene_edits=True,
+        )
+        mock_bridge.execute.assert_called_once_with("code.execute_python", {"code": code})
+
+    @pytest.mark.asyncio
     async def test_execute_python_code_only(self, mock_ctx, mock_bridge):
         result = await execute_python(
             mock_ctx,
