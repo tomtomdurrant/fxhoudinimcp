@@ -82,6 +82,15 @@ class TestSceneTools:
         assert result["health"]["pid"] == 123
 
     @pytest.mark.asyncio
+    async def test_connection_status_does_not_queue_a_scene_lookup(self, mock_ctx, mock_bridge):
+        busy = {"command": "rendering.start_render", "seconds": 3}
+        mock_bridge.health_check.return_value = {"status": "ok", "busy": busy}
+        result = await get_houdini_connection_status(mock_ctx)
+        assert result["connected"] is True
+        assert result["health"]["busy"] == busy
+        mock_bridge.execute.assert_not_called()
+
+    @pytest.mark.asyncio
     async def test_connection_status_survives_scene_lookup_failure(self, mock_ctx, mock_bridge):
         """A busy or wedged Houdini must not stop this reporting connected."""
         mock_bridge.base_url = "http://localhost:8100"

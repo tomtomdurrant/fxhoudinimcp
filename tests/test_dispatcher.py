@@ -221,6 +221,68 @@ class TestCommandTimeout:
         assert "KeyboardInterrupt" in result["error"]["message"]
 
 
+class TestBusySession:
+    def setup_method(self):
+        _handler_registry.clear()
+
+    @pytest.fixture
+    def gui(self, monkeypatch):
+        monkeypatch.setattr(_disp, "HAS_HDEFEREVAL", True)
+        fake = MagicMock()
+        fake.executeInMainThreadWithResult.side_effect = lambda fn: fn()
+        monkeypatch.setattr(_disp, "hdefereval", fake)
+        return fake
+
+    def test_a_command_is_not_queued_behind_a_render(self, gui, monkeypatch):
+        monkeypatch.delenv("FXHOUDINIMCP_BUSY_GRACE", raising=False)
+        clock = MagicMock(wraps=_disp.time)
+        monkeypatch.setattr(_disp, "time", clock)
+        clock.monotonic.return_value = 100
+
+        def render():
+            clock.monotonic.return_value = 106
+            return dispatch("nodes.get_node_info", {})
+
+        register_handler("rendering.start_render", render)
+        register_handler("nodes.get_node_info", lambda: {})
+        result = dispatch("rendering.start_render", {})["data"]
+        assert result["status"] == "error"
+        assert result["error"]["code"] == "SESSION_BUSY"
+        message = result["error"]["message"]
+        assert "rendering.start_render" in message and "6" in message
+        assert "not queued" in message and "start_houdini" in message
+        gui.executeInMainThreadWithResult.assert_called_once()
+        assert _disp.busy_for() is None
+
+    def test_health_reports_the_command_until_it_fails(self, gui, monkeypatch):
+        monkeypatch.setitem(sys.modules, "hwebserver", MagicMock())
+        from fxhoudinimcp_server.hwebserver_app import health
+
+        seen = []
+
+        def write():
+            seen.append(health(None))
+            raise ValueError("write failed")
+
+        register_handler("cache.write_cache", write)
+        assert dispatch("cache.write_cache", {})["error"]["code"] == "ValueError"
+        assert seen[0]["busy"]["command"] == "cache.write_cache"
+        assert seen[0]["busy"]["seconds"] >= 0
+        assert "busy" not in health(None)
+
+    def test_a_short_command_can_still_queue(self, gui, monkeypatch):
+        monkeypatch.setenv("FXHOUDINIMCP_BUSY_GRACE", "10")
+        monkeypatch.setattr(_disp, "busy_for", lambda: ("cache.write_cache", 7.5))
+        register_handler("any.cmd", lambda: {"ok": True})
+        assert dispatch("any.cmd", {})["data"] == {"ok": True}
+        gui.executeInMainThreadWithResult.assert_called_once()
+
+    def test_hython_does_not_refuse_a_command(self, monkeypatch):
+        monkeypatch.setattr(_disp, "busy_for", lambda: ("cache.write_cache", 60))
+        register_handler("any.cmd", lambda: {"ok": True})
+        assert dispatch("any.cmd", {})["data"] == {"ok": True}
+
+
 class TestUndoGroup:
     """One dispatched command is one undo step."""
 

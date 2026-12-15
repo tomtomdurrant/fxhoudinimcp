@@ -26,8 +26,10 @@ async def get_houdini_connection_status(ctx: Context) -> dict:
     Returns structured connection diagnostics, including the configured bridge
     URL and Houdini health payload when reachable, and `sessions`: every
     Houdini serving the plugin (port, pid, version), the one in use marked
-    current. connect_houdini switches; start_houdini starts one. Use this
-    before live viewport workflows when Houdini may have restarted.
+    current. While the main thread runs a command, `health.busy` gives its
+    name (`command`) and elapsed `seconds`. connect_houdini switches sessions.
+    start_houdini starts one. Use this before live viewport workflows when
+    Houdini may have restarted.
     """
     from fxhoudinimcp.tools.session import list_sessions
 
@@ -63,7 +65,7 @@ async def get_houdini_connection_status(ctx: Context) -> dict:
     # goes through main-thread dispatch, so a busy Houdini would otherwise turn
     # a diagnostic that is supposed to always answer into one that hangs.
     health = dict(health)
-    if "hip_file" not in health:
+    if "hip_file" not in health and "busy" not in health:
         try:
             scene = await bridge.execute("scene.get_scene_info", timeout=5.0)
         except Exception:

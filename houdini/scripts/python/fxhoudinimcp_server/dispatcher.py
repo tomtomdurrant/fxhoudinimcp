@@ -27,6 +27,7 @@ except ImportError:
     HAS_HDEFEREVAL = False
 
 from fxhoudinimcp_server import dialogs
+from fxhoudinimcp_server.config import busy_grace_seconds
 from fxhoudinimcp_server.errors import readable_message
 
 logger = logging.getLogger(__name__)
@@ -148,6 +149,20 @@ def _undo_group(command: str):
         yield
 
 
+# Only the main thread writes this pair. A command can outlive the worker's
+# timeout, so it clears the pair itself when it finishes.
+_running: tuple[str, float] | None = None
+
+
+def busy_for() -> tuple[str, float] | None:
+    """The command on the main thread and how many seconds it has run, or None."""
+    running = _running
+    if running is None:
+        return None
+    command, since = running
+    return command, time.monotonic() - since
+
+
 # Registry of command name -> handler function
 _handler_registry: dict[str, Callable] = {}
 
@@ -237,6 +252,8 @@ def dispatch(command: str, params: dict[str, Any]) -> dict[str, Any]:
     start_time = time.time()
 
     def _execute():
+        global _running
+        _running = (command, time.monotonic())
         try:
             with _undo_group(command):
                 result = handler(**params)
@@ -267,6 +284,8 @@ def dispatch(command: str, params: dict[str, Any]) -> dict[str, Any]:
                     "traceback": traceback.format_exc(),
                 },
             }
+        finally:
+            _running = None
 
     timeout = command_timeout(command)
     try:
@@ -276,6 +295,19 @@ def dispatch(command: str, params: dict[str, Any]) -> dict[str, Any]:
             result = {
                 "status": "error",
                 "error": {"code": "HOUDINI_DIALOG", "message": dialogs.message(seconds)},
+            }
+        elif HAS_HDEFEREVAL and (busy := busy_for()) and busy[1] > busy_grace_seconds():
+            running, seconds = busy
+            result = {
+                "status": "error",
+                "error": {
+                    "code": "SESSION_BUSY",
+                    "message": (
+                        f"Houdini has been running '{running}' for {seconds:.1f} seconds. "
+                        f"Command '{command}' was not queued. Retry when Houdini finishes "
+                        "or use start_houdini for a separate session."
+                    ),
+                },
             }
         elif HAS_HDEFEREVAL:
             # Run hdefereval call in a worker thread so we can enforce a timeout
@@ -309,8 +341,7 @@ def dispatch(command: str, params: dict[str, Any]) -> dict[str, Any]:
                         "code": "TIMEOUT",
                         "message": (
                             f"Command '{command}' did not complete within {timeout:g} "
-                            f"seconds. Houdini is still working on it and every next "
-                            f"command waits behind it. {hint}"
+                            f"seconds. Houdini is still working on it. {hint}"
                         ),
                     },
                 }

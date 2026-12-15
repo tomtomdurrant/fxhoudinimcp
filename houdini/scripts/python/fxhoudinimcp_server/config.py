@@ -28,6 +28,18 @@ def auto_layout_enabled() -> bool:
     return value.strip().lower() not in _FALSY
 
 
+def busy_grace_seconds() -> float:
+    """Seconds a command may hold the main thread before new commands are refused.
+
+    The dispatcher reads this on an hwebserver worker, where hou.getenv is unsafe.
+    """
+    try:
+        seconds = float(os.environ.get("FXHOUDINIMCP_BUSY_GRACE", "5"))
+    except ValueError:
+        return 5.0
+    return max(seconds, 0.0)
+
+
 def output_grace_seconds() -> float:
     """How long a clean render or cache write may take to show its file.
 

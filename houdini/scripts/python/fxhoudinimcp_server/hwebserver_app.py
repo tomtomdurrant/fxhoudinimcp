@@ -171,6 +171,9 @@ def health(request):
     }
     if (seconds := dialogs.open_for()) is not None:
         payload["dialog"] = dialogs.message(seconds, queued=None)
+    if (busy := dispatcher.busy_for()) is not None:
+        command, seconds = busy
+        payload["busy"] = {"command": command, "seconds": round(seconds, 1)}
     return payload
 
 
