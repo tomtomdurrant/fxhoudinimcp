@@ -25,6 +25,8 @@
 
 </div>
 
+> **This is a lightly updated fork of [healkeiser/fxhoudinimcp](https://github.com/healkeiser/fxhoudinimcp).** It adds clearer handling when Houdini is busy, stricter rules for `execute_python`, and fuller Karma, shading and UV guides. To install this version: `pip install git+https://github.com/tomtomdurrant/fxhoudinimcp`
+
 <!-- TABLE OF CONTENTS -->
 ## Table of Contents
 
