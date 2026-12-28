@@ -252,6 +252,9 @@ async def list_node_types(
 ) -> dict:
     """List available node types for a context category.
 
+    Matches names and labels only. To find a node by what it does, use
+    search_help; when nothing matches, the reply names `close_matches`.
+
     IMPORTANT: Any context can have hundreds of node types (SOPs alone can
     exceed 800 in a production install). Always pass a `filter` keyword
     (e.g. 'mountain', 'scatter', 'boolean') instead of dumping the full list
@@ -641,6 +644,22 @@ async def create_network_box(
     if color is not None:
         params["color"] = color
     return await bridge.execute("nodes.create_network_box", params)
+
+
+@mcp.tool()
+async def set_note(ctx: Context, path: str, text: str) -> dict:
+    """Change a node's comment or an existing sticky note; "" removes it.
+
+    get_network_overview lists both: `comment` on a node, `sticky_notes` on
+    the network.
+
+    Args:
+        ctx: MCP context.
+        path: Node path, or sticky note path (/obj/__stickynote1).
+        text: The new text.
+    """
+    bridge = _get_bridge(ctx)
+    return await bridge.execute("nodes.set_note", {"path": path, "text": text})
 
 
 @mcp.tool()

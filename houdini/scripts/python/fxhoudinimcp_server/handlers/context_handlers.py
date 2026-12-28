@@ -134,6 +134,8 @@ def _get_network_overview(
                 "flags": flags,
                 "has_errors": _has_errors(child),
             }
+            if comment := child.comment():
+                info["comment"] = comment
             if flags.get("display"):
                 display_node = child.name()
             if flags.get("render"):
@@ -173,6 +175,8 @@ def _get_network_overview(
             "render_node": render_node,
             "ascii_flow": ascii_lines,
         }
+        if notes := network.stickyNotes():
+            result["sticky_notes"] = [{"path": n.path(), "text": n.text()} for n in notes]
 
         # Recurse into children that are networks
         if remaining_depth > 1:

@@ -297,10 +297,13 @@ class TestBusySession:
         assert "without starting" in message and "graph.cook_frame_range" in message
         assert "Do not resend" in message
 
-    def test_hython_does_not_refuse_a_command(self, monkeypatch):
-        monkeypatch.setattr(_disp, "busy_for", lambda: ("cache.write_cache", 60))
-        register_handler("any.cmd", lambda: {"ok": True})
-        assert dispatch("any.cmd", {})["data"] == {"ok": True}
+    def test_hython_refuses_too(self, monkeypatch):
+        """It used to wait behind the render, time out, and then run after all."""
+        monkeypatch.setattr(_disp, "busy_for", lambda: ("rendering.start_render", 60))
+        create = MagicMock()
+        register_handler("nodes.create_node", create)
+        assert dispatch("nodes.create_node", {})["error"]["code"] == "SESSION_BUSY"
+        create.assert_not_called()
 
     def test_help_works_during_a_render(self, gui, monkeypatch, tmp_path):
         from fxhoudinimcp_server.handlers import help_handlers

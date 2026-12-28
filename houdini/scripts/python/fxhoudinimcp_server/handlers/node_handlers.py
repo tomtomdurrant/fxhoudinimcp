@@ -743,6 +743,16 @@ def find_nodes(
 ###### nodes.list_node_types
 
 
+def _close_types(wanted: str, types: list[dict[str, str]]) -> list[dict[str, str]]:
+    """Types that share a word with *wanted*, most words first, then similar spellings."""
+    words = [word for word in re.split(r"[^a-z0-9]+", wanted) if len(word) > 2]
+    text = {t["name"]: f"{t['name']} {t['label']}".lower() for t in types}
+    score = {name: sum(word in line for word in words) for name, line in text.items()}
+    spelled = get_close_matches(wanted, list(text), n=5, cutoff=0.6)
+    ranked = sorted((t for t in types if score[t["name"]]), key=lambda t: -score[t["name"]])
+    return (ranked + [t for t in types if t["name"] in spelled and t not in ranked])[:12]
+
+
 def list_node_types(
     context: str,
     filter: str = None,
@@ -784,7 +794,21 @@ def list_node_types(
 
     if filter:
         f = filter.lower()
-        type_list = [t for t in type_list if f in t["name"].lower() or f in t["label"].lower()]
+        found = [t for t in type_list if f in t["name"].lower() or f in t["label"].lower()]
+        if not found:
+            return {
+                "context": context,
+                "total_count": 0,
+                "returned_count": 0,
+                "truncated": False,
+                "types": [],
+                "close_matches": _close_types(f, type_list),
+                "see_also": (
+                    f"No {context} type has '{filter}' in its name or label. Do not guess "
+                    f"another name: search_help('{filter}') finds the node by what it does."
+                ),
+            }
+        type_list = found
 
     total = len(type_list)
     type_list = type_list[:limit]
@@ -1802,6 +1826,30 @@ def create_network_box(
 ###### nodes.create_sticky_note
 
 
+def set_note(path: str, text: str) -> dict:
+    """Change a node's comment or a sticky note's text; "" removes it.
+
+    Args:
+        path: A node, or a sticky note (/obj/__stickynote1).
+        text: The new text.
+    """
+    item = hou.item(path)
+    if item is None:
+        raise ValueError(f"No node or sticky note at {path}")
+    if isinstance(item, hou.StickyNote):
+        before = item.text()
+        if text:
+            item.setText(text)
+        else:
+            item.destroy()
+        return {"success": True, "path": path, "kind": "sticky note", "before": before}
+    before = item.comment()
+    item.setComment(text)
+    if isinstance(item, hou.OpNode):
+        item.setGenericFlag(hou.nodeFlag.DisplayComment, bool(text))
+    return {"success": True, "path": path, "kind": "comment", "before": before}
+
+
 def create_sticky_note(
     parent_path: str,
     text: str,
@@ -1891,6 +1939,7 @@ def set_object_transform(
 
 register_handler("nodes.create_network_box", create_network_box)
 register_handler("nodes.create_sticky_note", create_sticky_note)
+register_handler("nodes.set_note", set_note)
 register_handler("nodes.set_object_transform", set_object_transform)
 register_handler("nodes.create_node", create_node)
 register_handler("nodes.delete_node", delete_node)

@@ -101,13 +101,39 @@ def _file_entry(label: str, path: str) -> dict[str, Any]:
     return entry
 
 
-def _render_product_paths(node: hou.Node) -> list[str]:
+def _expand_frame(path: str, frame: float) -> str:
+    """Fill in a frame token that evaluating the parameter left as text.
+
+    Karma's "Render All Frames With a Single Process" writes the parameter as
+    ``\\$F4`` so that husk fills it in, and eval() then returns a literal
+    ``$F4``. That path never exists: about 100 finished renders were reported
+    as "Nothing was written".
+    """
+    return hou.text.expandStringAtFrame(path, frame) if "$F" in path else path
+
+
+def _name_parm(source: hou.LopNode, name: str) -> hou.Parm | None:
+    """The animated parameter that holds *name* now, on *source* or a node before it."""
+    for node in (source, *source.inputAncestors()):
+        for parm in node.parms():
+            if parm.parmTemplate().type() != hou.parmTemplateType.String:
+                continue
+            with contextlib.suppress(hou.OperationFailed):
+                if parm.isTimeDependent() and parm.eval() == name:
+                    return parm
+    return None
+
+
+def _render_product_paths(node: hou.Node, frames: list[float]) -> list[tuple[float, str]]:
     """The images a usdrender ROP writes when its own Output Image is empty.
 
     That is the default in Solaris: the path lives on the RenderProduct that
     Karma Render Settings authors (productName), and husk writes there. Reading
     only the ROP's parm made every default Karma render report "nothing was
-    written". Evaluated at the current frame, which the caller sets.
+    written".
+
+    With anything animated on the stage, that LOP stores the name for the current
+    frame only, so other frames are read from its parameter.
     """
     try:
         from pxr import UsdRender
@@ -125,13 +151,19 @@ def _render_product_paths(node: hou.Node) -> list[str]:
             settings = next(
                 (UsdRender.Settings(p) for p in stage.Traverse() if p.IsA(UsdRender.Settings)), None
             )
+        now = hou.frame()
         paths = []
         for target in settings.GetProductsRel().GetTargets():
-            name = (
-                UsdRender.Product(stage.GetPrimAtPath(target)).GetProductNameAttr().Get(hou.frame())
-            )
-            if name:
-                paths.append(str(name))
+            product = UsdRender.Product(stage.GetPrimAtPath(target))
+            if product.GetProductTypeAttr().Get(now) == "karma:checkpoint":
+                # On by default in a Karma LOP, and only written once a minute.
+                continue
+            stored = product.GetProductNameAttr()
+            parm = _name_parm(source, stored.Get(now)) if frames != [now] else None
+            for frame in frames:
+                name = parm.evalAtFrame(frame) if parm else stored.Get(frame)
+                if name:
+                    paths.append((frame, _expand_frame(str(name), frame)))
         return paths
     except Exception:
         return []
@@ -151,11 +183,15 @@ def reported_outputs(node: hou.Node) -> list[dict[str, Any]]:
             # failed write beside the cache that was written.
             continue
         try:
-            path = parm.eval()
+            path = _expand_frame(parm.eval(), hou.frame())
         except hou.OperationFailed:
             continue
-        if not path and name == "outputimage" and (products := _render_product_paths(node)):
-            found.extend(_file_entry("render_product", product) for product in products)
+        if (
+            not path
+            and name == "outputimage"
+            and (products := _render_product_paths(node, [hou.frame()]))
+        ):
+            found.extend(_file_entry("render_product", product) for _, product in products)
             continue
         if not path:
             # An empty output path is the quiet failure worth naming: the node
@@ -167,6 +203,73 @@ def reported_outputs(node: hou.Node) -> list[dict[str, Any]]:
             continue
         found.append(_file_entry(name, path))
     return found
+
+
+class FrameWatch:
+    """Every file a render over *frames* should write, and which have arrived.
+
+    The constructor reads the scene. ``written`` reads only the disk, so the
+    progress command can call it from a worker thread while the render holds
+    Houdini's main thread.
+    """
+
+    def __init__(self, node: hou.Node, frames: list[float]):
+        self.node_path = node.path()
+        self.started = time.time()
+        # What the output parameters are does not change from frame to frame.
+        parms = dict.fromkeys(
+            entry["parm"]
+            for entry in reported_outputs(node)
+            if entry.get("path") and entry.get("is_file_output") is not False
+        )
+        self.frame_of: dict[str, float] = {}
+        self._parm_of: dict[str, str] = {}
+        for name in parms:
+            if name == "render_product":
+                paths = _render_product_paths(node, frames)
+            else:
+                parm = node.parm(name)
+                paths = [(frame, _expand_frame(parm.evalAtFrame(frame), frame)) for frame in frames]
+            for frame, path in paths:
+                self.frame_of.setdefault(path, frame)
+                self._parm_of.setdefault(path, name)
+        self._before = {path: self._stamp(path) for path in self.frame_of}
+
+    @staticmethod
+    def _stamp(path: str) -> tuple[float, int] | None:
+        try:
+            info = os.stat(path)
+        except OSError:
+            return None
+        return info.st_mtime, info.st_size
+
+    def written(self) -> list[dict[str, Any]]:
+        """The files that appeared or changed, in the order they were written.
+
+        ``seconds`` is the time since the file before it (since the start for
+        the first), so it includes the renderer's start-up.
+        """
+        stamps = [(path, self._stamp(path)) for path in self.frame_of]
+        fresh = sorted(
+            (stamp[0], stamp[1], path)
+            for path, stamp in stamps
+            if stamp is not None and stamp != self._before[path]
+        )
+        files, previous = [], self.started
+        for mtime, size, path in fresh:
+            files.append(
+                {
+                    "parm": self._parm_of[path],
+                    "frame": self.frame_of[path],
+                    "path": path,
+                    "exists": True,
+                    "replaced": self._before[path] is not None,
+                    "size_bytes": size,
+                    "seconds": round(max(mtime - previous, 0.0), 1),
+                }
+            )
+            previous = mtime
+        return files
 
 
 def wrote_anything(before: list[dict[str, Any]], after: list[dict[str, Any]]) -> bool:
@@ -193,6 +296,8 @@ def wrote_anything(before: list[dict[str, Any]], after: list[dict[str, Any]]) ->
 # the work holds every one of them, so a bounded walk inside is necessary.
 _MAX_DESCENDANTS_SCANNED = 400
 _MAX_MESSAGES = 12
+# Files listed one by one in a render's reply. A long range keeps its counts.
+_MAX_FILES = 60
 
 
 def node_messages(node: hou.Node) -> tuple[list[str], list[str]]:
@@ -286,6 +391,7 @@ def write_verdict(
     *,
     action: str = "Render",
     grace: float | None = None,
+    watch: FrameWatch | None = None,
 ) -> dict[str, Any]:
     """What actually happened, for a node whose execution has just returned.
 
@@ -301,6 +407,8 @@ def write_verdict(
             "Cache write").
         grace: Seconds to keep checking for output files when the node is clean
             but nothing has appeared yet; FXHOUDINIMCP_OUTPUT_GRACE (2 s) when None.
+        watch: The files expected for every frame. With it, a range counts as
+            written only when all of its files are there.
     """
     if grace is None:
         from fxhoudinimcp_server.config import output_grace_seconds
@@ -308,7 +416,13 @@ def write_verdict(
         grace = output_grace_seconds()
     errors, warnings = node_messages(node)
     after = reported_outputs(node)
-    wrote = wrote_anything(before, after)
+
+    def arrived() -> bool:
+        if watch is not None and watch.frame_of:
+            return len(watch.written()) == len(watch.frame_of)
+        return wrote_anything(before, after)
+
+    wrote = arrived()
     # A usdrender_rop returns when husk exits, and the image can hit the disk a
     # moment later; a clean node with nothing written yet is given a short
     # grace period before "nothing was written" is pronounced (#40).
@@ -316,7 +430,7 @@ def write_verdict(
     while not errors and not wrote and time.monotonic() < deadline:
         time.sleep(0.25)
         after = reported_outputs(node)
-        wrote = wrote_anything(before, after)
+        wrote = arrived()
         # husk's exit error (a missing license) can land on the ROP after
         # render() returns; the verdict said "no errors" while it was there.
         errors, warnings = node_messages(node)
@@ -334,9 +448,27 @@ def write_verdict(
         "wrote_files": wrote,
         "outputs": after,
     }
+    files = watch.written() if watch is not None else []
+    if watch is not None and watch.frame_of:
+        verdict["wrote_files"] = bool(files)
+        verdict["elapsed_seconds"] = round(time.time() - watch.started, 1)
+        verdict["files_expected"] = len(watch.frame_of)
+        verdict["files_written"] = len(files)
+        # The per-file list replaces the first-frame entry it would repeat.
+        verdict["outputs"] = files[:_MAX_FILES] or after
+        if len(files) > _MAX_FILES:
+            verdict["outputs_truncated"] = True
+        done = {entry["path"] for entry in files}
+        if missing := [path for path in watch.frame_of if path not in done]:
+            verdict["missing"] = missing[:_MAX_FILES]
     if errors:
         verdict["errors"] = errors
         verdict["message"] = f"{action} reported {len(errors)} error(s); nothing was verified."
+    elif files and not wrote:
+        verdict["message"] = (
+            f"{action} reported no errors but wrote only {len(files)} of "
+            f"{len(watch.frame_of)} files; `missing` lists the others."
+        )
     elif named_a_file and not wrote:
         # Silence is not success. A node that was told to write a file, reported no
         # error and produced nothing did not do its job, and saying otherwise is

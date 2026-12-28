@@ -52,13 +52,22 @@ async def set_keyframes(
     node_path: str,
     parm_name: str,
     keyframes: list[dict],
+    replace: bool = False,
 ) -> dict:
     """Batch-set multiple keyframes on a parameter.
+
+    Keys at other frames stay, so an old move goes on under the new one. To
+    retime or redo a move, pass replace=True instead of deleting keys one by
+    one.
 
     Args:
         node_path: Node path.
         parm_name: Parameter name.
-        keyframes: List of dicts with "frame", "value", and optionally "slope"/"accel".
+        keyframes: List of dicts with "frame", "value", and optionally
+            "slope" and "accel". Slope 0 on both keys eases in and out; the
+            handle length follows from the spacing of the keys unless you give
+            "accel" (in seconds). Without a slope the move is linear.
+        replace: Remove every key the parameter has first.
     """
     bridge = _get_bridge(ctx)
     return await bridge.execute(
@@ -67,6 +76,7 @@ async def set_keyframes(
             "node_path": node_path,
             "parm_name": parm_name,
             "keyframes": keyframes,
+            "replace": replace,
         },
     )
 

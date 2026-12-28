@@ -101,29 +101,33 @@ def _set_keyframes(
     node_path: str,
     parm_name: str,
     keyframes: list,
+    replace: bool = False,
 ) -> dict:
     """Batch-set multiple keyframes on a parameter.
 
     Each entry in keyframes is a dict with keys: frame, value, and
-    optionally slope and accel.
+    optionally slope and accel. *replace* drops the parameter's other keys.
     """
     parm = _get_parm(node_path, parm_name)
 
     if not keyframes:
         raise hou.OperationFailed("keyframes list must not be empty.")
 
-    set_count = 0
     for kf_data in keyframes:
-        frame = kf_data.get("frame")
-        value = kf_data.get("value")
-        if frame is None or value is None:
+        if kf_data.get("frame") is None or kf_data.get("value") is None:
             raise hou.OperationFailed(
                 f"Each keyframe must have 'frame' and 'value'. Got: {kf_data}"
             )
+    frames = sorted(float(kf_data["frame"]) for kf_data in keyframes)
 
+    # Every key is made before the first one is set or an old one removed, so a
+    # value that is no number leaves the animation as it was.
+    keys = []
+    for kf_data in keyframes:
+        frame = float(kf_data["frame"])
         key = hou.Keyframe()
-        key.setFrame(float(frame))
-        key.setValue(float(value))
+        key.setFrame(frame)
+        key.setValue(float(kf_data["value"]))
 
         kf_slope = kf_data.get("slope")
         if kf_slope is not None:
@@ -132,14 +136,29 @@ def _set_keyframes(
         kf_accel = kf_data.get("accel")
         if kf_accel is not None:
             key.setAccel(float(kf_accel))
+        elif kf_slope is not None:
+            # A slope without a handle length does nothing: slope 0 on both
+            # keys still moved in a straight line. Houdini's own handles reach
+            # a third of the way to the next key.
+            place = frames.index(frame)
+            if place > 0:
+                key.setInAccel((frames[place] - frames[place - 1]) / 3 / hou.fps())
+            if place + 1 < len(frames):
+                key.setAccel((frames[place + 1] - frames[place]) / 3 / hou.fps())
+        keys.append(key)
 
+    before = len(parm.keyframes())
+    if replace:
+        parm.deleteAllKeyframes()
+    for key in keys:
         parm.setKeyframe(key)
-        set_count += 1
 
     return {
         "node_path": node_path,
         "parm_name": parm_name,
-        "keyframes_set": set_count,
+        "keyframes_set": len(keys),
+        "keyframes_removed": before if replace else 0,
+        "keyframes_total": len(parm.keyframes()),
         "status": "keyframes_set",
     }
 

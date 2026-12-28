@@ -287,6 +287,25 @@ _PREFERRED_CONTAINERS = {
 }
 
 
+def _display(node: hou.Node) -> None:
+    """Display *node*, and render it too if the displayed SOP was also the rendered one.
+
+    setDisplayFlag() alone leaves the render flag on the first node of the
+    network: an orange box was displayed and Karma rendered the grey one before
+    it. An artist who displays a proxy and renders something else keeps that.
+    On a TOP the render flag is the network's output, which is not ours to move.
+    """
+    parent = node.parent()
+    shown = parent.displayNode() if hasattr(parent, "displayNode") else None
+    node.setDisplayFlag(True)
+    if (
+        parent.childTypeCategory() == hou.sopNodeTypeCategory()
+        and shown is not None
+        and shown.isRenderFlagSet()
+    ):
+        node.setRenderFlag(True)
+
+
 def _container_for(category_name: str) -> str | None:
     """An OBJ-level type whose children are of *category_name*."""
     object_types = hou.objNodeTypeCategory().nodeTypes()
@@ -555,15 +574,25 @@ def _on_created_templates(category_name: str, node_type) -> list:
     with contextlib.suppress(Exception):
         definition = node_type.definition()
     if definition is None:
-        return []
-    with contextlib.suppress(Exception):
-        if not _factory_type(node_type):
+        # A built-in type gets its extra parms from scripts/<context>/<type>.cmd.
+        # Lens, resolution and clipping of an object camera all come from there.
+        folder = {"Object": "obj", "Driver": "out"}.get(category_name, category_name.lower())
+        try:
+            scripts = hou.findFiles(f"scripts/{folder}/{node_type.name()}.cmd")
+        except hou.OperationFailed:  # findFiles raises when there is none
             return []
-    try:
-        if "OnCreated" not in definition.sections():
+        # Houdini runs the first one it finds, which may be the studio's own.
+        if not scripts[0].startswith(hou.getenv("HFS") or "\0"):
             return []
-    except Exception:
-        return []
+    else:
+        with contextlib.suppress(Exception):
+            if not _factory_type(node_type):
+                return []
+        try:
+            if "OnCreated" not in definition.sections():
+                return []
+        except Exception:
+            return []
     key = (category_name, node_type.name(), _definition_stamp(node_type))
     if key in _ON_CREATED_CACHE:
         return _ON_CREATED_CACHE[key]
@@ -1842,7 +1871,10 @@ def build_network(
                 if flag not in flags:
                     continue
                 if hasattr(node, setter):
-                    getattr(node, setter)(bool(flags[flag]))
+                    if flag == "display" and flags[flag] and "render" not in flags:
+                        _display(node)
+                    else:
+                        getattr(node, setter)(bool(flags[flag]))
                     continue
                 # A ROP or VOP has no display/template flag: say so rather
                 # than skip it as if it had been set.
@@ -1888,7 +1920,7 @@ def build_network(
         with contextlib.suppress(Exception):
             last = _upstream_with(list(created.values())[-1], "setDisplayFlag", include_self=True)
             if last is not None:
-                last.setDisplayFlag(True)
+                _display(last)
 
     # Placement is a floor, not a layout option: whatever `layout` says and
     # whatever the auto-layout flag says, a node THIS call created must not be
@@ -2159,6 +2191,7 @@ def get_node_card(
     generated_menus: dict[str, dict[str, Any]] = {}
     connectors, not_probed = _connectors_for_type(context, resolved, generated_menus)
 
+    wanted = [word.strip().lower() for word in (parm_filter or "").split(",") if word.strip()]
     parms: list[dict[str, Any]] = []
     _PARM_CAP = 80
     _MENU_CAP = 15
@@ -2173,11 +2206,7 @@ def get_node_card(
     signatures = _vop_signatures(resolved) if context == "Vop" else []
     for template in [*resolved.parmTemplateGroup().entriesWithoutFolders(), *added_on_create]:
         name, label = template.name(), template.label()
-        if (
-            parm_filter
-            and parm_filter.lower() not in name.lower()
-            and parm_filter.lower() not in label.lower()
-        ):
+        if wanted and not any(word in text.lower() for word in wanted for text in (name, label)):
             continue
         matched += 1
         if len(parms) >= _PARM_CAP:
@@ -2292,11 +2321,7 @@ def get_node_card(
         if found.get("folder_set") is None:
             continue
         labels = found.get("labels") or []
-        if (
-            parm_filter
-            and parm_filter.lower() not in name.lower()
-            and not any(parm_filter.lower() in label.lower() for label in labels)
-        ):
+        if wanted and not any(word in text.lower() for word in wanted for text in (name, *labels)):
             continue
         matched += 1
         if len(parms) >= _PARM_CAP:

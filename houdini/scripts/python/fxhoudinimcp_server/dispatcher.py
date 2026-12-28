@@ -168,7 +168,9 @@ _handler_registry: dict[str, Callable] = {}
 
 # These read files only. They can run on the hwebserver worker even while
 # a render holds the main thread.
-_HOM_FREE = frozenset({"help.search_help", "help.get_help_page"})
+_HOM_FREE = frozenset(
+    {"help.search_help", "help.get_help_page", "rendering.get_render_state", "rendering.read_image"}
+)
 
 # These stop a long operation, so they keep queuing behind it rather than
 # being refused as busy.
@@ -314,8 +316,7 @@ def dispatch(command: str, params: dict[str, Any]) -> dict[str, Any]:
                 "error": {"code": "HOUDINI_DIALOG", "message": dialogs.message(seconds)},
             }
         elif (
-            HAS_HDEFEREVAL
-            and command not in _QUEUE_WHEN_BUSY
+            command not in _QUEUE_WHEN_BUSY
             and (busy := busy_for())
             and busy[1] > busy_grace_seconds()
         ):

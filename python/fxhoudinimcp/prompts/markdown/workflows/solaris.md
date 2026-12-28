@@ -36,7 +36,7 @@ During lookdev NEVER render to disk. `set_viewport_renderer`("Karma XPU") or `se
 
 ## Order of work
 
-1. `get_scene_info`, then `set_current_network` to /stage.
+1. `get_scene_info`, then, if Houdini has a UI, `set_current_network` to /stage.
 2. Bring geometry in: reference to place an asset at a branch, sublayer to stack a whole layer.
 3. Establish structure and transforms before look, so later nodes are not chasing paths that are still moving.
 4. Materials, then lights, then render settings.

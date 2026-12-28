@@ -176,6 +176,11 @@ class TestTheCardReadsGeneratedMenus:
         assert "note" not in entry
         assert card["connectors_probed"] is True
 
+    def test_a_filter_of_several_words_matches_any_of_them(self, monkeypatch):
+        templates = [_template(name) for name in ("focal", "winsize", "shop")]
+        card, _ = self._card(monkeypatch, templates, _probe([]), parm_filter="focal, win")
+        assert [entry["name"] for entry in card["parms"]] == ["focal", "winsize"]
+
     def test_a_static_menu_keeps_the_template_and_says_so(self, monkeypatch):
         probe = _probe([])
         card, _ = self._card(monkeypatch, [_template("mode", items=("a", "b"))], probe)

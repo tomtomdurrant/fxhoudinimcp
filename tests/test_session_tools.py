@@ -71,3 +71,18 @@ def test_headless_script_loads_the_plugin_and_the_scene():
     compile(script, "<hython>", "exec")
     assert "hou.hipFile.load('C:/shots/a.hip'" in script
     assert "startup.start(background=False)" in script
+
+
+@pytest.mark.asyncio
+async def test_a_houdini_that_never_served_can_be_stopped(bridge, monkeypatch, tmp_path):
+    b, ctx = bridge
+    process = MagicMock(pid=1496)
+    process.poll.return_value = None
+    monkeypatch.setattr(session, "find_hython", lambda: tmp_path / "hython")
+    monkeypatch.setattr(session, "find_servers", _serving())
+    monkeypatch.setattr(session.subprocess, "Popen", lambda *_, **__: process)
+    with pytest.raises(TimeoutError, match=r"stop_houdini\(pid=1496\)"):
+        await session.start_houdini(ctx, wait_seconds=0)
+    assert (await session.stop_houdini(ctx, pid=1496))["stopped"] == 1496
+    process.terminate.assert_called_once()
+    b.retarget.assert_not_awaited()

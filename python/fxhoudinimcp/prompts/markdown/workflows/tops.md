@@ -49,7 +49,7 @@ usually a dynamic one waiting on a grandparent.
 
 ## Order of work
 
-1. `set_current_network` to /tasks.
+1. If Houdini has a UI, `set_current_network` to /tasks.
 2. Build the graph and wire it with `connect_nodes_batch`.
 3. `generate_static_items`, then `get_work_item_states` and `get_pdg_graph`. Read the item count and the dependencies BEFORE cooking. A wrong count here is cheap; a wrong count after a farm submission is not.
 4. `cook_top_node`, monitoring with `get_work_item_info`. `pause_top_cook` and `cancel_top_cook` exist; use them rather than letting a wrong graph finish.

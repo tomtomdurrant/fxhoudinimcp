@@ -6,26 +6,29 @@ operations including Karma, OpenGL, and other Houdini renderers.
 
 from __future__ import annotations
 
-import contextlib
-
 # Built-in
+import base64
+import contextlib
 import logging
 import os
 import subprocess
 import tempfile
 import time
+from pathlib import Path
 from typing import Any
 
 # Third-party
 import hou
 
 # Internal
+from fxhoudinimcp_server import dispatcher
 from fxhoudinimcp_server.callbacks import CallbackError, press
 from fxhoudinimcp_server.config import place_new_node
 from fxhoudinimcp_server.dispatcher import register_handler
 from fxhoudinimcp_server.errors import readable_message
 from fxhoudinimcp_server.handlers.viewport_handlers import _no_mplay
 from fxhoudinimcp_server.outputs import (
+    FrameWatch,
     at_frame,
     failure_verdict,
     license_error,
@@ -41,6 +44,9 @@ from fxhoudinimcp_server.ui import (
 )
 
 logger = logging.getLogger(__name__)
+
+#: Without it every child process flashes up a console window over Houdini on Windows.
+_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
 ###### rendering.render_viewport
@@ -280,7 +286,7 @@ def list_render_nodes() -> dict:
                 }
                 # Safely retrieve common render parameters
                 try:
-                    cam_parm = child.parm("camera")
+                    cam_parm = child.parm("camera") or child.parm("override_camera")
                     info["camera"] = cam_parm.eval() if cam_parm else None
                 except (hou.OperationFailed, AttributeError) as e:
                     logger.debug("Could not read camera parm for '%s': %s", child.path(), e)
@@ -291,8 +297,15 @@ def list_render_nodes() -> dict:
                         or child.parm("copoutput")
                         or child.parm("sopoutput")
                         or child.parm("picture")
+                        or child.parm("outputimage")
                     )
                     info["output"] = out_parm.eval() if out_parm else None
+                    if child.parm("loppath") and not (info["camera"] and info["output"]):
+                        # Empty here is normal, and agents took it for a broken ROP.
+                        info["note"] = (
+                            "A camera or output that is empty here comes from the Render "
+                            f"Settings on the stage of {child.evalParm('loppath') or 'its input'}."
+                        )
                 except (hou.OperationFailed, AttributeError) as e:
                     logger.debug("Could not read output parm for '%s': %s", child.path(), e)
                     info["output"] = None
@@ -635,7 +648,9 @@ def _launch_background_render(node: hou.Node, frame_range: list | None) -> dict[
     env = dict(os.environ)
     # Houdini 21 hython segfaults on the bundled OpenFX plugins; harmless elsewhere.
     env.setdefault("HOUDINI_DISABLE_OPENFX_DEFAULT_PATH", "1")
-    proc = subprocess.Popen(args, stdout=log, stderr=subprocess.STDOUT, env=env)  # noqa: S603
+    proc = subprocess.Popen(  # noqa: S603
+        args, stdout=log, stderr=subprocess.STDOUT, env=env, creationflags=_NO_WINDOW
+    )
     record = {
         "pid": proc.pid,
         "proc": proc,
@@ -863,6 +878,44 @@ def start_render(
     return result
 
 
+#: The files of the render on the main thread. get_render_state reads it from a
+#: worker thread, where no hou call is safe.
+_watch: FrameWatch | None = None
+
+
+def _frames_to_render(node: hou.Node, frame_range: list | None) -> list[float]:
+    """The frames a render writes: the caller's range, else the node's own."""
+    if frame_range is None:
+        trange = node.parm("trange")
+        if trange is None or trange.eval() == 0:  # "Render Current Frame"
+            return [hou.frame()]
+        frame_range = [parm.eval() for name in _RANGE_PARMS if (parm := node.parm(name))]
+    start, end = float(frame_range[0]), float(frame_range[1])
+    step = abs(float(frame_range[2])) if len(frame_range) > 2 else 1.0
+    count = int(abs(end - start) / (step or 1.0) + 1e-6) + 1
+    sign = 1 if end >= start else -1
+    return [start + sign * i * (step or 1.0) for i in range(count)]
+
+
+def _require_camera(node: hou.Node) -> None:
+    """Refuse a camera override that is not on the stage, naming the ones that are.
+
+    husk's own answer to it is "exit code 1".
+    """
+    override, loppath = node.parm("override_camera"), node.parm("loppath")
+    if override is None or not (path := override.eval()):
+        return
+    source = node.inputs()[0] if node.inputs() else loppath and node.node(loppath.eval())
+    stage = source.stage() if isinstance(source, hou.LopNode) else None
+    if stage is None or stage.GetPrimAtPath(path if path.startswith("/") else "/" + path):
+        return
+    cameras = [str(prim.GetPath()) for prim in stage.Traverse() if prim.GetTypeName() == "Camera"]
+    raise ValueError(
+        f"No camera at '{path}' on the stage of {source.path()}, so nothing was rendered. "
+        f"Cameras there: {cameras or 'none'}."
+    )
+
+
 def _render_in_foreground(
     node: hou.Node,
     node_path: str,
@@ -879,7 +932,10 @@ def _render_in_foreground(
     first_frame = float(frame_range[0]) if frame_range else None
     with at_frame(first_frame):
         before = reported_outputs(node)
+    _require_camera(node)
 
+    global _watch
+    _watch = watch = FrameWatch(node, _frames_to_render(node, frame_range))
     method = None
     try:
         if can_render:
@@ -905,7 +961,13 @@ def _render_in_foreground(
     except (hou.OperationFailed, CallbackError) as e:
         with at_frame(first_frame):
             verdict = failure_verdict(node, before, e)
-        return {"node_path": node_path, "category": category, "method": method, **verdict}
+        return {
+            "node_path": node_path,
+            "category": category,
+            "method": method,
+            "elapsed_seconds": round(time.time() - watch.started, 1),
+            **verdict,
+        }
 
     # render() returning without raising is NOT evidence that a render happened.
     # A LOP usdrender_rop shells out to husk, and when husk exits non-zero -- no
@@ -914,7 +976,9 @@ def _render_in_foreground(
     # verifying a screenshot of an image that was never written, so read the
     # node's own errors and whether the files moved.
     with at_frame(first_frame):
-        verdict = write_verdict(node, before, action="Render", grace=_render_grace(node))
+        verdict = write_verdict(
+            node, before, action="Render", grace=_render_grace(node), watch=watch
+        )
     return {
         "node_path": node_path,
         "category": category,
@@ -988,6 +1052,130 @@ def render_node_network(
     }
 
 
+###### rendering.get_render_state
+
+
+def _gpu_state() -> list[dict[str, Any]] | str:
+    """Temperature, load and memory of each NVIDIA card, or why there is no reading."""
+    names = ("name", "temperature_c", "load_percent", "memory_used_mb", "memory_total_mb")
+    try:
+        out = subprocess.run(  # noqa: S603
+            [  # noqa: S607
+                "nvidia-smi",
+                "--query-gpu=name,temperature.gpu,utilization.gpu,memory.used,memory.total",
+                "--format=csv,noheader,nounits",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=True,
+            creationflags=_NO_WINDOW,
+        ).stdout
+    except (OSError, subprocess.SubprocessError) as e:
+        return f"no reading: nvidia-smi is not usable on this machine ({type(e).__name__})"
+    return [
+        dict(zip(names, (value.strip() for value in line.split(",")), strict=False))
+        for line in out.splitlines()
+        if line.strip()
+    ]
+
+
+def _memory_state() -> dict[str, float]:
+    # Third-party
+    import psutil
+
+    memory = psutil.virtual_memory()
+    return {
+        "used_gb": round((memory.total - memory.available) / 2**30, 1),
+        "total_gb": round(memory.total / 2**30, 1),
+    }
+
+
+def get_render_state() -> dict:
+    """The render on the main thread: files so far, memory, and the graphics card.
+
+    Runs on a worker thread while the render holds the main thread, so it
+    must not touch hou.
+    """
+    busy = dispatcher.busy_for()
+    state: dict[str, Any] = {
+        "running": busy is not None and busy[0] == "rendering.start_render",
+        "gpu": _gpu_state(),
+        "memory": _memory_state(),
+    }
+    if state["running"] and _watch is not None:
+        files = _watch.written()
+        done = {file["path"] for file in files}
+        state |= {
+            "node_path": _watch.node_path,
+            "elapsed_seconds": round(time.time() - _watch.started, 1),
+            "files_written": len(files),
+            "files_expected": len(_watch.frame_of),
+            "outputs": files[-10:],
+            "waiting_for": next((path for path in _watch.frame_of if path not in done), None),
+        }
+    return state
+
+
+###### rendering.read_image
+
+
+def read_image(path: str, max_size: int = 1024) -> dict:
+    """A picture of the image file as a small sRGB JPEG, with its channel values.
+
+    Runs on a worker thread, also while a render holds the main thread, so it
+    must not touch hou.
+    """
+    # Third-party
+    import numpy as np
+    import OpenImageIO as oiio
+
+    if not os.path.isabs(path) or not os.path.isfile(path):
+        raise ValueError(
+            f"No file at '{path}' on this machine. Give the full path, without $F or $HIP."
+        )
+    image = oiio.ImageBuf(path)
+    spec = image.spec()
+    if image.has_error:
+        raise ValueError(f"Cannot read '{path}' as an image: {image.geterror()}")
+    names = list(spec.channelnames)
+    channels = (
+        ("R", "G", "B") if {"R", "G", "B"} <= set(names) else tuple(range(min(len(names), 3)))
+    )
+    if len(channels) < 3:
+        channels = (channels[0],) * 3
+    # Layers and alpha are left out: a JPEG holds one RGB picture.
+    colour = oiio.ImageBufAlgo.channels(image, channels)
+    stats = oiio.ImageBufAlgo.computePixelStats(colour)
+    scale = min(1.0, min(max(max_size, 16), 2048) / max(spec.width, spec.height))
+    size = oiio.ROI(0, max(round(spec.width * scale), 1), 0, max(round(spec.height * scale), 1))
+    small = oiio.ImageBufAlgo.resize(colour, roi=size)
+    if path.lower().endswith((".exr", ".hdr", ".rat", ".pic")):
+        pixels = small.get_pixels(oiio.FLOAT).clip(0, 1)
+        small.set_pixels(
+            small.roi,
+            np.where(pixels <= 0.0031308, 12.92 * pixels, 1.055 * pixels ** (1 / 2.4) - 0.055),
+        )
+    handle, jpeg = tempfile.mkstemp(suffix=".jpg")
+    os.close(handle)
+    try:
+        small.specmod().attribute("CompressionQuality", 85)
+        if not small.write(jpeg, oiio.UINT8):
+            raise RuntimeError(f"Could not convert '{path}': {small.geterror()}")
+        data = Path(jpeg).read_bytes()
+    finally:
+        os.remove(jpeg)
+    return {
+        "path": path,
+        "width": spec.width,
+        "height": spec.height,
+        "channels": names[:32],
+        "average_rgb": list(stats.avg),
+        "brightest_rgb": list(stats.max),
+        "jpeg_base64": base64.b64encode(data).decode("ascii"),
+    }
+
+
 ###### rendering.get_render_progress
 
 
@@ -1043,7 +1231,7 @@ def get_render_progress(node_path: str) -> dict:
     outputs = reported_outputs(node)
     if output_file is None:
         for entry in outputs:
-            if entry.get("path"):
+            if entry.get("path") and entry.get("is_file_output") is not False:
                 output_file = entry["path"]
                 output_exists = bool(entry.get("exists"))
                 break
@@ -1075,3 +1263,5 @@ register_handler("rendering.create_render_node", create_render_node)
 register_handler("rendering.start_render", start_render)
 register_handler("rendering.render_node_network", render_node_network)
 register_handler("rendering.get_render_progress", get_render_progress)
+register_handler("rendering.get_render_state", get_render_state)
+register_handler("rendering.read_image", read_image)

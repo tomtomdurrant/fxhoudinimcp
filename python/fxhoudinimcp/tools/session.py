@@ -31,7 +31,7 @@ from fxhoudinimcp.server import _get_bridge, mcp
 BASE_PORT = 8100
 
 # Sessions this server started: pid -> (process, port it serves, port to go back to).
-_started: dict[int, tuple[subprocess.Popen, int, int]] = {}
+_started: dict[int, tuple[subprocess.Popen, int | None, int]] = {}
 
 
 async def list_sessions(bridge) -> list[dict[str, Any]]:
@@ -158,6 +158,8 @@ async def start_houdini(
             }
         await asyncio.sleep(1.0)
 
+    # stop_houdini only stops what is listed here, and the message below names it.
+    _started[process.pid] = (process, None, bridge.port)
     raise TimeoutError(
         f"Houdini (pid {process.pid}) did not serve within {wait_seconds:g}s and is still "
         f"running; stop_houdini(pid={process.pid}) ends it. "

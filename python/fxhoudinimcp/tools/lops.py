@@ -451,14 +451,16 @@ async def get_usd_materials(ctx: Context, node_path: str) -> dict:
 async def find_usd_prims(
     ctx: Context,
     node_path: str,
-    pattern: str,
+    pattern: str = "*",
+    prim_type: str | None = None,
     traverse_instance_proxies: bool = False,
 ) -> dict:
-    """Search USD prims by path pattern.
+    """Search USD prims by path pattern, type or both.
 
     Args:
         node_path: LOP node path.
         pattern: Glob pattern (supports *, **) or substring.
+        prim_type: USD type name, e.g. "Camera" or "RenderSettings".
         traverse_instance_proxies: Search prims under instanceable
             prototypes too; the default walk never visits them.
     """
@@ -468,6 +470,7 @@ async def find_usd_prims(
         {
             "node_path": node_path,
             "pattern": pattern,
+            "prim_type": prim_type,
             "traverse_instance_proxies": traverse_instance_proxies,
         },
     )

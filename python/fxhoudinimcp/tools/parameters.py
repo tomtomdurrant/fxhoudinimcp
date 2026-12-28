@@ -106,12 +106,15 @@ async def set_parameter(
 @mcp.tool()
 async def set_parameters(
     ctx: Context,
-    node_path: str,
+    node_path: str | list[str],
     params: dict[str, Any],
     override_expression: bool = False,
     run_callbacks: bool = False,
 ) -> dict:
-    """Batch-set multiple parameters on a node, in the order given.
+    """Batch-set multiple parameters on one node or several, in the order given.
+
+    A list of nodes gets the same values on each; `$OS` in a string is each
+    node's own name, so "$HIP/render/$OS.$F4.exr" gives every ROP its own file.
 
     Expressions go in the same call: {"tx": {"expr": "ch('../size')"}} sets
     an expression, so no set_expression per parameter is needed.
@@ -134,7 +137,7 @@ async def set_parameters(
     callback that raised is listed in `callbacks_not_run`.
 
     Args:
-        node_path: Node path.
+        node_path: Node path, or a list of them.
         params: Mapping of parameter names to values, written in this order.
             A value written {"expr": "...", "language": "hscript" | "python"}
             is set as an expression, as in build_network, also as one
@@ -149,15 +152,22 @@ async def set_parameters(
             as the UI does.
     """
     bridge = _get_bridge(ctx)
-    return await bridge.execute(
-        "parameters.set_parameters",
-        {
-            "node_path": node_path,
-            "params": params,
-            "override_expression": override_expression,
-            "run_callbacks": run_callbacks,
-        },
-    )
+
+    async def write(path: str) -> dict:
+        return await bridge.execute(
+            "parameters.set_parameters",
+            {
+                "node_path": path,
+                "params": params,
+                "override_expression": override_expression,
+                "run_callbacks": run_callbacks,
+            },
+        )
+
+    if isinstance(node_path, str):
+        return await write(node_path)
+    nodes = [await write(path) for path in node_path]
+    return {"nodes": nodes, "errors": [error for node in nodes for error in node["errors"]]}
 
 
 ###### parameters.get_parameter_schema

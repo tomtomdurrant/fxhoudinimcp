@@ -11,8 +11,11 @@ local help, the tools degrade into a clear error instead of guessing.
 from __future__ import annotations
 
 # Built-in
+import inspect
 import os
+import re
 import zipfile
+from collections import Counter
 from difflib import get_close_matches
 from typing import Any
 
@@ -165,6 +168,72 @@ def _sections_of(text: str) -> list[dict]:
     return sections
 
 
+_INCLUDE = re.compile(r"^\s*:include\s+([^#\s]+)#", re.MULTILINE)
+
+
+def _with_included_pages(scope: str, entry: str) -> list[str]:
+    """The page and the pages it takes parameters from (`:include _shared#block/:`).
+
+    A node page is often mostly includes: SOP Import's own page has 6, and its
+    UV, normals and material options are all in lop/_sopimport_shared.
+    """
+    pages = _load_scope(scope)
+    folder = entry.rpartition("/")[0]
+    names = [entry]
+    for target in _INCLUDE.findall(pages[entry][0]):
+        name = (
+            target.lstrip("/").removeprefix(f"{scope}/") if "/" in target else f"{folder}/{target}"
+        )
+        if name in pages and name not in names:
+            names.append(name)
+    return names
+
+
+def _parameters_of(text: str) -> list[tuple[str, list[str], str]]:
+    """Every parameter a page documents: its label, its internal names, its help.
+
+    A parameter is a "Label:" line, its "#id: name" and the lines indented
+    below them.
+    """
+    lines = text.splitlines()
+    found = []
+    for index, line in enumerate(lines):
+        label = line.strip().removeprefix("::")
+        if len(label) < 2 or not label.endswith(":") or label[0] in "#:*":
+            continue
+        indent = len(line) - len(line.lstrip())
+        end = index + 1
+        while end < len(lines) and (
+            not lines[end].strip() or len(lines[end]) - len(lines[end].lstrip()) > indent
+        ):
+            end += 1
+        block = lines[index:end]
+        ids = [
+            row.split(":", 1)[1].strip()
+            for row in block[1:4]
+            if row.strip().startswith(("#id:", "#hprop:"))
+        ]
+        found.append((label[:-1].strip(), ids, inspect.cleandoc("\n".join(block))))
+    return found
+
+
+def _similar_labels(wanted: str, labels: list[str]) -> list[str]:
+    """Labels that share a word with *wanted* ("pack" and "packed"), or are spelled like it.
+
+    A rare word counts for more: half of SOP Import's labels say "input".
+    """
+
+    def stems(label: str) -> set[str]:
+        return {word[:4] for word in re.findall(r"\w{4,}", label.lower())}
+
+    uses = Counter(stem for label in labels for stem in stems(label))
+    score = {
+        label: sum(1 / uses[stem] for stem in stems(label) & stems(wanted)) for label in labels
+    }
+    ranked = sorted((label for label in score if score[label]), key=lambda x: -score[x])
+    return list(dict.fromkeys([*ranked, *get_close_matches(wanted, labels, n=3)]))[:8]
+
+
 def _excerpt(text: str, lower: str, token: str, width: int = 220) -> str:
     index = lower.find(token)
     if index < 0:
@@ -256,7 +325,9 @@ def get_help_page(path: str, offset: int = 0, section: str | None = None, **_: A
             "expressions/ch". The .txt extension is optional.
         offset: Character offset to start from, e.g. a `next_offset`.
         section: A section title (or the start of one, any case) to start at;
-            overrides *offset*.
+            overrides *offset*. Also a parameter's label or internal name:
+            the reply is then that parameter's help alone, from this page or
+            one it includes.
     """
     _require_help()
     normalized = path.strip().strip("/")
@@ -286,8 +357,32 @@ def get_help_page(path: str, offset: int = 0, section: str | None = None, **_: A
             s for s in sections if s["title"].lower().startswith(wanted)
         ]
         if not found:
+            places = [(scope, name) for name in _with_included_pages(scope, entry)]
+            if ":includeprop" in text:
+                # Lens, crop and screen window of a camera: `:includeprop win:`
+                places += [
+                    ("props", name) for name in ("mantra", "obj") if name in _load_scope("props")
+                ]
+            parameters = [
+                (where, name, *parameter)
+                for where, name in places
+                for parameter in _parameters_of(_load_scope(where)[name][0])
+            ]
+            exact = [p for p in parameters if wanted in (p[2].lower(), *(i.lower() for i in p[3]))]
+            matches = exact or [p for p in parameters if p[2].lower().startswith(wanted)]
+            if matches:
+                where, name = matches[0][:2]
+                return {
+                    "path": f"{where}/{name}",
+                    "title": _title_of(text),
+                    "parameter": section,
+                    "text": "\n\n".join(p[4] for p in matches if p[:2] == (where, name)),
+                }
+            similar = _similar_labels(wanted, [p[2] for p in parameters])
             raise ValueError(
-                f"No section {section!r} in {scope}/{entry}. Its sections: {[s['title'] for s in sections]}"
+                f"No section or parameter {section!r} in {scope}/{entry}. "
+                + (f"Parameters with a similar label: {similar}. " if similar else "")
+                + f"Its sections: {[s['title'] for s in sections]}. get_node_card lists all parameters."
             )
         offset = found[0]["offset"]
     offset = int(offset or 0)

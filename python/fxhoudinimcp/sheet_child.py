@@ -26,6 +26,10 @@ def _result(payload: dict) -> None:
 
 
 def main() -> int:
+    if sys.platform == "darwin":
+        # On a Retina screen the OpenGL ROP draws at 2x and keeps the lower-left
+        # quarter: a camera saw half the ground and no rope. Offscreen has no 2x.
+        os.environ["QT_QPA_PLATFORM"] = "offscreen"
     import hou
     from PIL import Image, ImageDraw
 

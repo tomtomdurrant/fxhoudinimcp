@@ -39,7 +39,7 @@ mysteriously cropped or offset is usually a window issue rather than a maths one
 
 ## Order of work
 
-1. `set_current_network` into the COP network, then bring data in: file, or sopimport plus rasterizesetup for geometry.
+1. If Houdini has a UI, `set_current_network` into the COP network. Bring data in: file, or sopimport plus rasterizesetup for geometry.
 2. Decide the working resolution and window before building the chain. Changing it later re-frames everything downstream.
 3. Build the chain, keeping named null nodes as labelled waypoints.
 4. Inspect real pixel values at each milestone rather than judging by the visualizer, and `capture_screenshot` to look.

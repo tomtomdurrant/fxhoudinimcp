@@ -235,8 +235,8 @@ async def capture_screenshot(
 ) -> dict:
     """Capture a screenshot of the viewport or a specific pane tab.
 
-    The image is written to disk only; open ``output_path`` with your file
-    reader to look at it. Prefer get_geometry_info, get_node_info or
+    The image is written to disk only; view_image(``output_path``) shows it
+    to you. Prefer get_geometry_info, get_node_info or
     get_scene_summary unless visual confirmation is genuinely needed.
     The frame is the viewport's own size and view. For a set size,
     render_viewport(resolution=...); to frame one object first,
@@ -279,8 +279,8 @@ async def capture_network_editor(
     and the reply says what the frame shows: visible_bounds, node_bounds and
     node_in_view, all in network space.
 
-    The image is written to disk only; open ``output_path`` with your file
-    reader to look at it. Prefer get_node_info or list_children for inspecting
+    The image is written to disk only; view_image(``output_path``) shows it
+    to you. Prefer get_node_info or list_children for inspecting
     node connections unless visual confirmation of wiring is genuinely needed.
 
     Args:
@@ -302,6 +302,9 @@ async def set_current_network(
     other_objects: str | None = "hide",
 ) -> dict:
     """Navigate the network editor to a network; the viewer follows it in.
+
+    Only for a Houdini with a UI (get_houdini_connection_status: `ui`). A
+    headless one has nothing to navigate, so do not call it there.
 
     Call it on the network you build in. By default the viewer then hides
     every other object (the viewport's Y hotkey, no display flag touched), so

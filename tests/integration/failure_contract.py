@@ -86,6 +86,7 @@ def assert_useful(command: str, message: str, must_mention: tuple[str, ...] = ()
 # test_the_no_failure_input_list_is_still_true so it cannot become a permanent
 # exemption when one of them grows a parameter.
 NO_FAILURE_INPUT: dict[str, str] = {
+    "rendering.get_render_state": "takes no input; reports whether a render holds the main thread",
     "animation.get_frame": "takes nothing; the current frame always exists",
     "code.get_file_references": "only an optional filter flag; an empty scene is a valid answer",
     "context.get_scene_summary": "takes nothing; summarises whatever is loaded",

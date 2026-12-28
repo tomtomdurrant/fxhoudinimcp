@@ -8,6 +8,7 @@ from __future__ import annotations
 
 # Built-in
 import ast
+import re
 from typing import Any
 
 # Third-party
@@ -31,6 +32,13 @@ _NODE_EDITS = frozenset(
         "setParms",
         "setParmExpressions",
     }
+)
+
+
+# File bytes as text. 31,279 calls in one week moved files between machines this
+# way, a few kilobytes at a time through the model's context.
+_FILE_AS_TEXT = re.compile(
+    r"\b(?:urlsafe_|standard_)?(?:b64|b85|a85|b32|b16)(?:en|de)code\b|\b(?:en|de)codebytes\b"
 )
 
 
@@ -80,6 +88,12 @@ async def execute_python(
     - Connect nodes → use connect_nodes or connect_nodes_batch
     - Read geometry → use get_geometry_info, get_points, sample_geometry
 
+    - Look at an image on this machine → use view_image
+    - Copy a file to or from this machine → use scp, rsync or a shared folder
+    - Time, watch or check a render → start_render and get_render_progress
+      report seconds per frame, the files written and the graphics card
+    - Edit a comment or sticky note → use set_note
+
     ONLY use this when no dedicated tool exists for the operation — i.e.
     hou.* API calls or Python-level state that no other tool exposes.
     The justification parameter is mandatory: name the dedicated tools
@@ -93,6 +107,13 @@ async def execute_python(
         allow_scene_edits: Set True to override the check for node creation,
             wiring and parameter edits in code and return_expression.
     """
+    if _FILE_AS_TEXT.search(f"{code}\n{return_expression or ''}"):
+        raise ValueError(
+            "execute_python does not move files: base64 through this tool costs thousands of "
+            "calls. To look at an image, call view_image. The file is on the machine Houdini runs on. Copy it with scp or rsync, or "
+            "save it to a folder both machines share. If you have neither, tell the user the "
+            "full path and which machine it is on."
+        )
     if not allow_scene_edits:
         edits = _scene_edits(code)
         if return_expression:

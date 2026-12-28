@@ -24,6 +24,7 @@ import hwebserver
 # Internal
 from fxhoudinimcp_server import dialogs, dispatcher
 from fxhoudinimcp_server.serialize import json_default
+from fxhoudinimcp_server.ui import ui_available
 
 ###### Registration
 
@@ -127,6 +128,9 @@ def _forbidden(reason: str) -> hwebserver.Response:
 
 ###### Endpoints
 
+# Read once, on the main thread that imports this module: health must not touch hou.
+_HAS_UI = ui_available()
+
 
 @_api_function("mcp")
 def execute(request, command="", params=None, request_id=""):
@@ -168,6 +172,7 @@ def health(request):
         "status": "ok",
         "pid": os.getpid(),
         "houdini_version": os.environ.get("HOUDINI_VERSION", "unknown"),
+        "ui": _HAS_UI,
     }
     if (seconds := dialogs.open_for()) is not None:
         payload["dialog"] = dialogs.message(seconds, queued=None)

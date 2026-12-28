@@ -102,3 +102,49 @@ class TestFreshNodesRespectPlacedOnes:
             assert moved.length() < 1e-6, (name, tuple(moved))
         spots = [tuple(round(v, 3) for v in n.position()) for n in hou.node(geo).children()]
         assert len(spots) == len(set(spots)), spots
+
+
+class TestTheRenderFlagIsTheArtists:
+    def build(self, call, parent, **flags):
+        spec = {"name": "mine", "type": "sphere", "flags": {"display": True, **flags}}
+        return call("graph.build_network", parent_path=parent, nodes=[spec])
+
+    def test_it_follows_the_display_flag_when_both_were_on_one_node(self, call):
+        geo = hou.node(_geo(call))
+        geo.createNode("box", "box")
+        self.build(call, geo.path())
+        assert geo.renderNode().name() == geo.displayNode().name() == "mine"
+
+    def test_a_displayed_proxy_leaves_the_rendered_node_alone(self, call):
+        geo = hou.node(_geo(call))
+        geo.createNode("box", "full").setRenderFlag(True)
+        geo.createNode("box", "proxy").setDisplayFlag(True)
+        self.build(call, geo.path())
+        assert (geo.displayNode().name(), geo.renderNode().name()) == ("mine", "full")
+
+    def test_a_top_network_keeps_its_output(self, call):
+        net = hou.node("/obj").createNode("topnet", "farm")
+        for child in net.children():
+            child.destroy()
+        output = net.createNode("genericgenerator", "output")
+        output.setRenderFlag(True)
+        net.createNode("genericgenerator", "shown").setDisplayFlag(True)
+        spec = {"name": "mine", "type": "genericgenerator", "flags": {"display": True}}
+        call("graph.build_network", parent_path=net.path(), nodes=[spec])
+        assert output.isRenderFlagSet()
+
+
+def test_a_bad_value_leaves_the_old_keys(call):
+    geo = hou.node(_geo(call))
+    old = [{"frame": 1, "value": 0}, {"frame": 10, "value": 45}, {"frame": 20, "value": 90}]
+    call("animation.set_keyframes", node_path=geo.path(), parm_name="ry", keyframes=old)
+    for bad in ({"frame": 9}, {"frame": 9, "value": "90deg"}):
+        call(
+            "animation.set_keyframes",
+            expect_error=True,
+            node_path=geo.path(),
+            parm_name="ry",
+            keyframes=[{"frame": 1, "value": 5}, bad],
+            replace=True,
+        )
+    assert [key.value() for key in geo.parm("ry").keyframes()] == [0, 45, 90]

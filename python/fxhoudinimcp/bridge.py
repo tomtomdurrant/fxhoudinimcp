@@ -97,6 +97,10 @@ class HoudiniBridge:
         self.base_url = f"http://{self.host}:{port}"
         await self._reset_client()
 
+    def twin(self) -> HoudiniBridge:
+        """A connection of its own to the same Houdini, which retarget() does not cut."""
+        return HoudiniBridge(self.host, self.port, self.timeout)
+
     @property
     def _api_url(self) -> str:
         return f"{self.base_url}/api"

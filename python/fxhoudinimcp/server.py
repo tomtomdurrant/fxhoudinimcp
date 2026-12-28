@@ -15,6 +15,7 @@ import inspect
 import json
 import logging
 import os
+import time
 from contextlib import asynccontextmanager
 
 from fxhoudinimcp._loader import load_markdown
@@ -44,6 +45,29 @@ logger = logging.getLogger(__name__)
 _HEARTBEAT = 2.0
 
 
+@asynccontextmanager
+async def heartbeat(ctx, command: str):
+    """Send an MCP progress notification every couple of seconds until the block ends."""
+
+    async def beat() -> None:
+        started = time.monotonic()
+        while True:
+            await asyncio.sleep(_HEARTBEAT)
+            elapsed = time.monotonic() - started
+            try:
+                await report_progress(
+                    ctx, elapsed, None, f"{command}: Houdini working for {elapsed:.0f}s"
+                )
+            except Exception:  # noqa: BLE001 - a heartbeat never fails the command
+                return
+
+    beating = asyncio.ensure_future(beat())
+    try:
+        yield
+    finally:
+        beating.cancel()
+
+
 class _ReportingBridge:
     """The lifespan bridge, with a progress heartbeat for the current request.
 
@@ -63,32 +87,12 @@ class _ReportingBridge:
     def __getattr__(self, name: str):
         return getattr(self._bridge, name)
 
-    async def _heartbeat(self, command: str) -> None:
-        import asyncio
-        import time
-
-        started = time.monotonic()
-        while True:
-            await asyncio.sleep(_HEARTBEAT)
-            elapsed = time.monotonic() - started
-            try:
-                await report_progress(
-                    self._ctx, elapsed, None, f"{command}: Houdini working for {elapsed:.0f}s"
-                )
-            except Exception:  # noqa: BLE001 - a heartbeat never fails the command
-                return
-
     async def execute(self, command: str, params=None, timeout=None):
-        import asyncio
-
-        beat = asyncio.ensure_future(self._heartbeat(command))
         # Bound to a local so the compat scanner, which collects the literal
         # command names of every `.execute("...")` call, does not see a dynamic one.
         run = self._bridge.execute
-        try:
+        async with heartbeat(self._ctx, command):
             return await run(command, params, timeout)
-        finally:
-            beat.cancel()
 
 
 def _get_bridge(ctx) -> HoudiniBridge:

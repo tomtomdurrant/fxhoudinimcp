@@ -66,6 +66,9 @@ class _Parm:
     def eval(self):
         return self.value
 
+    def evalAtFrame(self, frame):  # noqa: N802 -- HOM spelling
+        return self.value
+
     def set(self, value):
         if self.locked:
             raise _HouError("The parameter is locked.")

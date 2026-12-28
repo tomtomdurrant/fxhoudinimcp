@@ -1497,10 +1497,11 @@ register_handler("lops.get_usd_bound_material", _get_usd_bound_material)
 def _find_usd_prims(
     *,
     node_path: str,
-    pattern: str,
+    pattern: str = "*",
+    prim_type: str | None = None,
     traverse_instance_proxies: bool = False,
 ) -> dict[str, Any]:
-    """Search prims by path pattern (supports * and ** wildcards).
+    """Search prims by path pattern (supports * and ** wildcards) and type.
 
     With traverse_instance_proxies the search reaches prims under
     instanceable prototypes, which the default walk never visits.
@@ -1514,6 +1515,8 @@ def _find_usd_prims(
     truncated = False
     for prim in _traverse(stage, None, proxies):
         prim_path = str(prim.GetPath())
+        if prim_type is not None and str(prim.GetTypeName()).lower() != prim_type.lower():
+            continue
         if fnmatch.fnmatch(prim_path, pattern) or pattern in prim_path:
             if len(results) >= _PRIM_LIST_CAP:
                 truncated = True

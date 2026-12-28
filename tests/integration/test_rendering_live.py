@@ -9,12 +9,19 @@ through execute_python ten times.
 from __future__ import annotations
 
 # Built-in
+import base64
+import json
 import os
+import subprocess
 import tempfile
 
 # Third-party
 import hou
 import pytest
+
+# Internal
+from fxhoudinimcp import sheet_child
+from fxhoudinimcp.houdini_discovery import find_hython
 
 pytestmark = pytest.mark.integration
 
@@ -179,3 +186,88 @@ class TestMantraOutputIsWatched:
 
         assert [o["parm"] for o in progress["outputs"]] == ["vm_picture"], progress
         assert progress["outputs"][0]["exists"] is False, progress
+
+
+class TestReadImage:
+    def test_a_float_render_comes_back_as_a_small_srgb_jpeg(self, call, tmp_path):
+        import OpenImageIO as oiio
+
+        path = str(tmp_path / "frame.exr")
+        frame = oiio.ImageBuf(oiio.ImageSpec(640, 360, 4, "half"))
+        oiio.ImageBufAlgo.fill(frame, (1.0, 0.25, 0.0, 1.0))
+        frame.write(path)
+
+        reply = call("rendering.read_image", path=path, max_size=64)
+        assert (reply["width"], reply["average_rgb"]) == (640, [1.0, 0.25, 0.0])
+        jpeg = tmp_path / "seen.jpg"
+        jpeg.write_bytes(base64.b64decode(reply["jpeg_base64"]))
+        seen = oiio.ImageBuf(str(jpeg))
+        assert (seen.spec().width, seen.spec().height) == (64, 36)
+        # Linear 0.25 is 0.54 in sRGB.
+        assert seen.getpixel(32, 18) == pytest.approx((1.0, 0.54, 0.0), abs=0.03)
+
+    def test_a_path_with_a_variable_is_refused_by_name(self, call):
+        error = call("rendering.read_image", expect_error=True, path="$HIP/render/a.exr")
+        assert "$HIP/render/a.exr" in error["message"]
+
+
+def test_a_karma_checkpoint_is_not_a_missing_frame(tmp_path):
+    """A default Karma LOP asks for one beside each image and Karma rarely writes it."""
+    from fxhoudinimcp_server.outputs import FrameWatch
+
+    stage = hou.node("/stage")
+    karma = stage.createNode("karma")
+    karma.setInput(0, stage.createNode("camera"))
+    karma.parm("picture").set(f"{tmp_path}/beauty.$F4.exr")
+    rop = stage.createNode("usdrender_rop")
+    rop.setInput(0, karma)
+    rop.parm("outputimage").set("")
+    products = [prim for prim in karma.stage().Traverse() if prim.GetTypeName() == "RenderProduct"]
+    kinds = {prim.GetAttribute("productType").Get() for prim in products}
+    assert "karma:checkpoint" in kinds, "the default changed; this test checks nothing"
+    assert len(FrameWatch(rop, [1.0, 2.0]).frame_of) == 2
+
+
+def test_every_frame_is_expected_when_the_stage_is_animated(tmp_path):
+    """A LOP then stores the image name for the current frame only, so a render of
+    60 frames was checked against one file."""
+    from fxhoudinimcp_server.outputs import FrameWatch
+
+    stage = hou.node("/stage")
+    camera = stage.createNode("camera")
+    camera.parm("tx").setExpression("$F")
+    karma = stage.createNode("karmarendersettings")
+    karma.setInput(0, camera)
+    karma.parm("picture").set(f"{tmp_path}/beauty.$F4.exr")
+    after = stage.createNode("null")
+    after.setInput(0, karma)
+    rop = stage.createNode("usdrender_rop")
+    rop.setInput(0, after)
+    rop.parm("outputimage").set("")
+
+    expected = FrameWatch(rop, [1.0, 2.0, 500.0]).frame_of
+    assert [os.path.basename(path) for path in expected] == [
+        "beauty.0001.exr",
+        "beauty.0002.exr",
+        "beauty.0500.exr",
+    ]
+
+
+def test_the_sheet_shows_the_whole_frame(geo, tmp_path):
+    """On a Retina Mac it kept the lower-left quarter, so an agent whose rope was
+    elsewhere reported that the preview did not match the geometry."""
+    from PIL import Image
+
+    hou.node(geo).createNode("box").parmTuple("t").set((4, 2, 0))  # upper right
+    camera = hou.node("/obj").createNode("cam")
+    camera.parm("tz").set(20)
+    hip, sheet = str(tmp_path / "scene.hip"), str(tmp_path / "sheet.png")
+    hou.hipFile.save(hip)
+    args = {"hip": hip, "camera": camera.path(), "start": 1, "end": 1, "step": 1}
+    args |= {"resolution": [320, 180], "output": sheet}
+    subprocess.run([str(find_hython()), sheet_child.__file__, json.dumps(args)], check=True)
+
+    picture = Image.open(sheet).convert("L")
+    picture.paste(0, (0, 0, 60, 20))  # the frame label
+    left, top, right, bottom = picture.getbbox()
+    assert left > 160 and bottom < 90, (left, top, right, bottom)

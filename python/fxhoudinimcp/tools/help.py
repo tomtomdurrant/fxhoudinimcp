@@ -8,12 +8,14 @@ on demand so it costs no context until a question actually comes up.
 from __future__ import annotations
 
 # Built-in
+import asyncio
 from typing import Any
 
 # Third-party
 from fxhoudinimcp._sdk import Context
 
 # Internal
+from fxhoudinimcp.errors import ConnectionError
 from fxhoudinimcp.server import _get_bridge, mcp
 
 
@@ -74,6 +76,9 @@ async def get_help_page(
             "vex/functions/noise", "expressions/ch".
         offset: Character offset to start from (a `next_offset`).
         section: Section title to start at, e.g. "Shape"; overrides offset.
+            Or one parameter's label or name ("Pack Input Geometry",
+            "bindmaterials"): returns that parameter's own help, also when the
+            page includes it from a shared one.
     """
     bridge = _get_bridge(ctx)
     params: dict[str, Any] = {"path": path}
@@ -104,6 +109,18 @@ async def get_workflow_guide(ctx: Context, topic: str, description: str = "") ->
     # Internal
     from fxhoudinimcp.prompts.workflows import workflow_guide_text
 
-    del ctx  # served from the package, no Houdini round trip
-    text = workflow_guide_text(topic, description)
-    return {"topic": topic, "guide": text}
+    reply = {"topic": topic}
+    try:
+        health = await asyncio.wait_for(_get_bridge(ctx).health_check(), timeout=2)
+        headless = health.get("ui") is False
+    except (ConnectionError, asyncio.TimeoutError):
+        headless = False  # the text is worth having before Houdini is up
+    if headless:
+        # All 694 set_current_network calls of one week went to headless sessions.
+        reply["session"] = (
+            "This Houdini has no UI. Skip every step that moves or captures a pane: "
+            "set_current_network, set_viewer_context, set_viewport_*, frame_*, "
+            "capture_screenshot, capture_network_editor, render_viewport. Look at results with "
+            "verify_network, get_geometry_info, render_sheet or start_render."
+        )
+    return reply | {"guide": workflow_guide_text(topic, description)}
